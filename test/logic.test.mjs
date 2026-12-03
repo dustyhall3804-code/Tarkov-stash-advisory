@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { data } from './mock-data.mjs';
+import { DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, fleaFee, priceInfo } from '../public/logic.js';
+
+const S = (o = {}) => ({ ...DEFAULT_SETTINGS, ...o });
+const byId = id => data.items.find(i => i.id === id);
+let passed = 0;
+const t = (name, fn) => { fn(); passed++; console.log('ok -', name); };
+
+t('flea fee is positive and smaller than price for a normal item', () => {
+  const fee = fleaFee(byId('ledx'), 880000, data.fleaMarket);
+  assert.ok(fee > 0 && fee < 880000, `fee ${fee}`);
+});
+t('Intel Center 3 lowers the fee by about 30%', () => {
+  const a = fleaFee(byId('gpu'), 510000, data.fleaMarket);
+  const b = fleaFee(byId('gpu'), 510000, data.fleaMarket, { intelCenter3: true });
+  assert.ok(Math.abs(b / a - 0.7) < 0.01, `${a} -> ${b}`);
+});
+t('LEDX with no quest use: sell on flea', () => {
+  const s = S();
+  const v = decide(byId('ledx'), 1, s, data.fleaMarket, buildNeeds(data, s));
+  assert.equal(v.verdict, 'SELL_FLEA');
+});
+t('Below flea level: falls back to trader', () => {
+  const s = S({ level: 10 });
+  const v = decide(byId('ledx'), 1, s, data.fleaMarket, buildNeeds(data, s));
+  assert.equal(v.verdict, 'SELL_TRADER');
+  assert.match(v.reasons.join(' '), /level 15/);
+});
+t('Salewa needed for Shortage: keep 3, sell the 4th (findItem not double counted)', () => {
+  const s = S();
+  const v = decide(byId('salewa'), 4, s, data.fleaMarket, buildNeeds(data, s));
+  assert.equal(v.verdict, 'KEEP_SOME');
+  assert.equal(v.keep, 3);
+  assert.equal(v.sell, 1);
+});
+t('Non-FIR Salewa gets a FIR warning', () => {
+  const s = S();
+  const v = decide(byId('salewa'), 1, s, data.fleaMarket, buildNeeds(data, s), { fir: false });
+  assert.match(v.reasons.join(' '), /Found in Raid/);
+});
+t('Completed quest releases its items', () => {
+  const s = S({ completedTasks: ['t1'] });
+  const v = decide(byId('salewa'), 2, s, data.fleaMarket, buildNeeds(data, s));
+  assert.notEqual(v.verdict, 'KEEP');
+});
+t('Faction filter: BEAR ignores USEC-only quest, hideout still needs bolts', () => {
+  const s = S({ faction: 'BEAR' });
+  const needs = buildNeeds(data, s);
+  assert.equal(needs.get('bolts').filter(n => n.kind === 'quest').length, 0);
+  assert.equal(needs.get('bolts').filter(n => n.kind === 'hideout').length, 2);
+});
+t('Built hideout levels and money are not counted', () => {
+  const s = S({ faction: 'BEAR', stationLevels: { lavatory: 2 } });
+  const needs = buildNeeds(data, s);
+  assert.equal(needs.get('bolts'), undefined);
+  assert.equal(needs.get('rub'), undefined);
+});
+t('noFlea gun goes to trader with a gear hint', () => {
+  const s = S();
+  const v = decide(byId('m4'), 1, s, data.fleaMarket, buildNeeds(data, s));
+  assert.equal(v.verdict, 'SELL_TRADER');
+  assert.match(v.reasons.join(' '), /Gear/);
+});
+t('Cheap food gets a keep-for-raids hint', () => {
+  const s = S();
+  const v = decide(byId('tush'), 1, s, data.fleaMarket, buildNeeds(data, s));
+  assert.match(v.reasons.join(' '), /consumable/);
+});
+t('Currency is never sold', () => {
+  const s = S();
+  assert.equal(decide(byId('rub'), 50000, s, data.fleaMarket, buildNeeds(data, s)).label, 'Currency');
+});
+t('Per-slot value divides by item size', () => {
+  const p = priceInfo(byId('tri'), S(), data.fleaMarket);
+  assert.equal(p.perSlot, Math.round(p.best / 25));
+});
+const match = buildMatcher(data.items);
+t('Matcher: exact short name', () => assert.equal(match('LEDX').item.id, 'ledx'));
+t('Matcher: prefers base item over preset for shared short name', () => assert.equal(match('M4A1').item.id, 'm4'));
+t('Matcher: full-name guess wins', () => assert.equal(match('xx', 'Graphics card').item.id, 'gpu'));
+t('Matcher: OCR typo still matches', () => assert.equal(match('Tushonca').item.id, 'tush'));
+t('Matcher: junk is rejected', () => assert.equal(match('qqzz').item, null));
+
+console.log(`\n${passed} tests passed`);

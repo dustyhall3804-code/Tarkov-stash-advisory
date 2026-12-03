@@ -1,0 +1,240 @@
+// Pure decision logic. No DOM, no network. Shared by the browser app and the Node tests.
+
+export const CATEGORY_FILTERS = [
+  { key: 'all', label: 'All items', types: null },
+  { key: 'provisions', label: 'Food & drink', types: ['provisions'] },
+  { key: 'backpack', label: 'Backpacks', types: ['backpack'] },
+  { key: 'gun', label: 'Guns', types: ['gun'] },
+  { key: 'mods', label: 'Attachments', types: ['mods'] },
+  { key: 'ammo', label: 'Ammo', types: ['ammo', 'ammoBox'] },
+  { key: 'armor', label: 'Armor & plates', types: ['armor', 'armorPlate'] },
+  { key: 'rig', label: 'Rigs', types: ['rig'] },
+  { key: 'helmet', label: 'Helmets', types: ['helmet'] },
+  { key: 'meds', label: 'Meds', types: ['meds', 'injectors'] },
+  { key: 'keys', label: 'Keys', types: ['keys'] },
+  { key: 'barter', label: 'Barter', types: ['barter'] },
+  { key: 'container', label: 'Containers', types: ['container'] },
+];
+
+const CONSUMABLE_TYPES = ['provisions', 'meds', 'injectors', 'ammo', 'ammoBox', 'grenade'];
+const GEAR_TYPES = ['gun', 'armor', 'rig', 'backpack', 'helmet', 'headphones'];
+const HAND_IN_TYPES = new Set(['giveItem', 'plantItem']);
+
+export const DEFAULT_SETTINGS = {
+  gameMode: 'regular',
+  level: 15,
+  faction: 'Any',
+  intelCenter3: false,
+  hideoutManagement: 0,
+  ignoreHideout: false,
+  kappaOnly: false,
+  completedTasks: [],
+  stationLevels: {},
+};
+
+export function isCurrency(item) {
+  return item?.category?.name === 'Money' || item?.category?.parent?.name === 'Money';
+}
+
+export function slots(item) {
+  return Math.max(1, (item.width || 1) * (item.height || 1));
+}
+
+// Same formula tarkov.dev uses for Item.fleaMarketFee, so the Intel Center discount can be applied locally.
+export function fleaFee(item, price, flea, { intelCenter3 = false, hideoutManagement = 0, count = 1 } = {}) {
+  if (!flea || !price || !item.basePrice) return 0;
+  const vo = item.basePrice;
+  const vr = price;
+  let po = Math.log10(vo / vr);
+  if (vr < vo) po = Math.pow(po, 1.08);
+  let pr = Math.log10(vr / vo);
+  if (vr >= vo) pr = Math.pow(pr, 1.08);
+  let fee = (vo * flea.sellOfferFeeRate * Math.pow(4, po) * count) + (vr * flea.sellRequirementFeeRate * Math.pow(4, pr) * count);
+  if (intelCenter3) fee -= fee * (0.3 + 0.3 * hideoutManagement * 0.01);
+  return Number.isFinite(fee) ? Math.round(fee) : 0;
+}
+
+export function bestTrader(item) {
+  let best = null;
+  for (const s of item.sellFor || []) {
+    if (s.vendor?.normalizedName === 'flea-market') continue;
+    if (!s.priceRUB) continue;
+    if (!best || s.priceRUB > best.price) best = { name: s.vendor.name, price: s.priceRUB };
+  }
+  return best;
+}
+
+export function fleaListPrice(item) {
+  return item.lastLowPrice || item.avg24hPrice || null;
+}
+
+export function canFlea(item, settings, flea) {
+  if (!flea?.enabled) return { ok: false, why: 'Flea market is disabled in this mode' };
+  if ((item.types || []).includes('noFlea')) return { ok: false, why: 'Banned from the flea market' };
+  const need = Math.max(flea.minPlayerLevel || 0, item.minLevelForFlea || 0);
+  if (settings.level < need) return { ok: false, why: `Flea needs level ${need}` };
+  if (!fleaListPrice(item)) return { ok: false, why: 'No recent flea listings' };
+  return { ok: true };
+}
+
+// Prices for one unit, with net flea after fees.
+export function priceInfo(item, settings, flea) {
+  const trader = bestTrader(item);
+  const listing = fleaListPrice(item);
+  const fleaCheck = canFlea(item, settings, flea);
+  const fee = fleaCheck.ok ? fleaFee(item, listing, flea, settings) : 0;
+  const fleaNet = fleaCheck.ok ? listing - fee : null;
+  const best = Math.max(trader?.price || 0, fleaNet || 0);
+  return { trader, listing, fee, fleaNet, fleaCheck, best, perSlot: Math.round(best / slots(item)) };
+}
+
+// Build an index of item id -> list of remaining needs (quests + hideout).
+export function buildNeeds(data, settings) {
+  const needs = new Map();
+  const add = (id, need) => {
+    if (!needs.has(id)) needs.set(id, []);
+    needs.get(id).push(need);
+  };
+  const done = new Set(settings.completedTasks || []);
+  for (const t of data.tasks || []) {
+    if (done.has(t.id)) continue;
+    if (settings.faction !== 'Any' && t.factionName && t.factionName !== 'Any' && t.factionName !== settings.faction) continue;
+    if (settings.kappaOnly && !t.kappaRequired) continue;
+    for (const o of t.objectives || []) {
+      if (!HAND_IN_TYPES.has(o.type) || !o.items?.length || o.optional) continue;
+      for (const it of o.items) {
+        add(it.id, { kind: 'quest', source: t.name, trader: t.trader?.name, count: o.count || 1, fir: !!o.foundInRaid, alternatives: o.items.length });
+      }
+    }
+  }
+  if (!settings.ignoreHideout) {
+    for (const st of data.hideoutStations || []) {
+      const built = Number(settings.stationLevels?.[st.normalizedName] || 0);
+      for (const lv of st.levels || []) {
+        if (lv.level <= built) continue;
+        for (const r of lv.itemRequirements || []) {
+          if (!r.item || isCurrency(r.item)) continue;
+          const fir = (r.attributes || []).some(a => a.name === 'foundInRaid' && String(a.value) === 'true');
+          add(r.item.id, { kind: 'hideout', source: `${st.name} ${lv.level}`, count: r.count || r.quantity || 1, fir });
+        }
+      }
+    }
+  }
+  return needs;
+}
+
+export function totalNeeded(needList = []) {
+  // Objectives that accept any of several items still count in full: keeping extra is cheaper than re-buying.
+  return needList.reduce((n, x) => n + x.count, 0);
+}
+
+const fmt = n => (n == null ? '-' : Math.round(n).toLocaleString('en-US'));
+
+// The verdict for a stack of `count` units of `item`.
+export function decide(item, count, settings, flea, needs, { fir = null } = {}) {
+  count = Math.max(1, count || 1);
+  const p = priceInfo(item, settings, flea);
+  const types = item.types || [];
+  const needList = needs.get(item.id) || [];
+  const needed = totalNeeded(needList);
+  const reasons = [];
+
+  if (isCurrency(item)) {
+    return { verdict: 'KEEP', label: 'Currency', keep: count, sell: 0, value: 0, price: p, needs: [], reasons: ['Money. Nothing to sell.'] };
+  }
+
+  if (needed > 0) {
+    const keep = Math.min(count, needed);
+    const sell = count - keep;
+    const firNeeded = needList.some(n => n.fir);
+    const top = needList.slice(0, 3).map(n => `${n.kind === 'quest' ? 'Quest' : 'Hideout'}: ${n.source} (x${n.count}${n.fir ? ', FIR' : ''})`);
+    reasons.push(...top);
+    if (needList.length > 3) reasons.push(`+${needList.length - 3} more uses`);
+    if (firNeeded && fir === false) reasons.push('Warning: needs to be Found in Raid and this one is not marked FIR.');
+    return {
+      verdict: sell > 0 ? 'KEEP_SOME' : 'KEEP',
+      label: sell > 0 ? `Keep ${keep}, sell ${sell}` : `Keep ${keep}`,
+      keep, sell, needed,
+      value: sell * p.best,
+      price: p, needs: needList, reasons,
+    };
+  }
+
+  if (!p.trader && !p.fleaNet) {
+    return { verdict: 'NO_VALUE', label: 'No buyer', keep: count, sell: 0, value: 0, price: p, needs: [], reasons: [p.fleaCheck.why || 'No trader buys this'] };
+  }
+
+  const traderPrice = p.trader?.price || 0;
+  const margin = Math.max(2000, traderPrice * 0.1);
+  let verdict, label;
+  if (p.fleaNet && p.fleaNet > traderPrice + margin) {
+    verdict = 'SELL_FLEA';
+    label = 'Sell on flea';
+    reasons.push(`Flea ~${fmt(p.listing)} minus ${fmt(p.fee)} fee = ${fmt(p.fleaNet)} each, vs ${p.trader ? `${p.trader.name} ${fmt(traderPrice)}` : 'no trader'}`);
+  } else {
+    verdict = 'SELL_TRADER';
+    label = `Sell to ${p.trader?.name || 'trader'}`;
+    if (p.fleaNet) reasons.push(`${p.trader.name} pays ${fmt(traderPrice)}; flea nets only ${fmt(p.fleaNet)} after fees`);
+    else reasons.push(`${p.trader.name} pays ${fmt(traderPrice)}. ${p.fleaCheck.why || ''}`.trim());
+  }
+
+  if (types.some(t => CONSUMABLE_TYPES.includes(t)) && p.best < 15000) {
+    reasons.push('Cheap consumable: worth keeping to use in raid if you have room.');
+  }
+  if (types.some(t => GEAR_TYPES.includes(t))) {
+    reasons.push('Gear: keep it if you would actually run it.');
+  }
+  if (p.perSlot >= 50000) reasons.push(`High value: ${fmt(p.perSlot)} per slot.`);
+
+  return { verdict, label, keep: 0, sell: count, value: count * p.best, price: p, needs: [], reasons };
+}
+
+// ---------- Matching screenshot labels to real items ----------
+
+export function norm(s) {
+  return String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9а-яё]+/g, '');
+}
+
+function bigrams(s) {
+  const out = new Map();
+  for (let i = 0; i < s.length - 1; i++) {
+    const g = s.slice(i, i + 2);
+    out.set(g, (out.get(g) || 0) + 1);
+  }
+  return out;
+}
+
+export function similarity(a, b) {
+  a = norm(a); b = norm(b);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const A = bigrams(a), B = bigrams(b);
+  let inter = 0;
+  for (const [g, n] of A) inter += Math.min(n, B.get(g) || 0);
+  return (2 * inter) / (a.length - 1 + b.length - 1);
+}
+
+export function buildMatcher(items) {
+  const byShort = new Map();
+  const byName = new Map();
+  for (const it of items) {
+    const s = norm(it.shortName), n = norm(it.name);
+    if (s) { if (!byShort.has(s)) byShort.set(s, []); byShort.get(s).push(it); }
+    if (n) byName.set(n, it);
+  }
+  const prefer = list => list.slice().sort((a, b) => ((a.types || []).includes('preset') - (b.types || []).includes('preset')))[0];
+
+  return function match(label, guess) {
+    const s = norm(label), g = norm(guess);
+    if (g && byName.has(g)) return { item: byName.get(g), score: 1, how: 'name' };
+    if (s && byShort.has(s)) return { item: prefer(byShort.get(s)), score: 1, how: 'short name' };
+    if (s && byName.has(s)) return { item: byName.get(s), score: 1, how: 'name' };
+    let best = null;
+    for (const it of items) {
+      const sc = Math.max(similarity(label, it.shortName), guess ? similarity(guess, it.name) : 0);
+      if (!best || sc > best.score) best = { item: it, score: sc, how: 'fuzzy' };
+    }
+    return best && best.score >= 0.55 ? best : { item: null, score: best?.score || 0, how: 'none' };
+  };
+}

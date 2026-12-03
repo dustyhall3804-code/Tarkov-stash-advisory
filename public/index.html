@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stash Advisor · Tarkov keep or sell</title>
+  <meta name="description" content="Screenshot your Escape from Tarkov stash and get keep or sell calls from live tarkov.dev prices and quest needs.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>Stash Advisor</h1>
+        <p class="sub">Keep or sell, from live prices and quest needs</p>
+      </div>
+    </div>
+    <div class="status" id="status" role="status">Loading prices…</div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" class="tab active" data-tab="scan" aria-selected="true">Scan stash</button>
+    <button role="tab" class="tab" data-tab="prices" aria-selected="false">Price list</button>
+    <button role="tab" class="tab" data-tab="quests" aria-selected="false">Quest items</button>
+    <button role="tab" class="tab" data-tab="settings" aria-selected="false">My profile</button>
+  </nav>
+
+  <main>
+    <!-- SCAN -->
+    <section class="panel active" id="tab-scan">
+      <div class="drop" id="drop" tabindex="0">
+        <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <div class="drop-inner" id="dropInner">
+          <strong>Drop a stash screenshot here</strong>
+          <span>or <button class="linkbtn" id="pick">choose a file</button>, or press <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste</span>
+          <small>Tip: open containers first and keep item labels readable. One stash page per screenshot works best.</small>
+        </div>
+        <img id="preview" alt="Screenshot preview" hidden>
+      </div>
+      <div class="row gap">
+        <button class="btn primary" id="analyze" disabled>Analyze screenshot</button>
+        <button class="btn ghost" id="clearScan" hidden>Clear</button>
+        <form class="manual" id="manualForm" autocomplete="off">
+          <input list="itemNames" id="manualItem" placeholder="Add an item by name…" aria-label="Add item manually">
+          <input type="number" id="manualCount" min="1" value="1" aria-label="Count">
+          <button class="btn" type="submit">Add</button>
+        </form>
+      </div>
+      <div id="scanMsg" class="msg" hidden></div>
+      <div id="summary" class="summary" hidden></div>
+      <div id="results" class="results"></div>
+    </section>
+
+    <!-- PRICES -->
+    <section class="panel" id="tab-prices">
+      <div class="controls">
+        <input type="search" id="priceSearch" placeholder="Search items…" aria-label="Search items">
+        <select id="priceSort" aria-label="Sort by">
+          <option value="listing">Highest flea price</option>
+          <option value="perSlot">Highest value per slot</option>
+          <option value="trader">Highest trader price</option>
+          <option value="change">Biggest 48h price rise</option>
+          <option value="name">Name A to Z</option>
+        </select>
+      </div>
+      <div class="chips" id="priceChips"></div>
+      <p class="hint" id="priceCount"></p>
+      <div class="table-wrap">
+        <table class="grid" id="priceTable">
+          <thead><tr>
+            <th>Item</th><th class="num">Slots</th><th class="num">Flea price</th><th class="num">Flea net</th>
+            <th class="num">Per slot</th><th>Best trader</th><th>Call</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <button class="btn ghost more" id="priceMore" hidden>Show more</button>
+    </section>
+
+    <!-- QUESTS -->
+    <section class="panel" id="tab-quests">
+      <div class="controls">
+        <input type="search" id="questSearch" placeholder="Search quests or items…" aria-label="Search quests">
+        <select id="questTrader" aria-label="Trader"><option value="">All traders</option></select>
+        <select id="questView" aria-label="View">
+          <option value="byQuest">By quest</option>
+          <option value="keepList">Keep list (all remaining hand-ins)</option>
+        </select>
+        <label class="check"><input type="checkbox" id="showDone"> Show completed</label>
+      </div>
+      <p class="hint" id="questCount"></p>
+      <div id="questList" class="quest-list"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="panel" id="tab-settings">
+      <div class="settings">
+        <fieldset>
+          <legend>Profile</legend>
+          <label>Game mode
+            <select id="setMode"><option value="regular">PvP</option><option value="pve">PvE</option></select>
+          </label>
+          <label>PMC level <input type="number" id="setLevel" min="1" max="79"></label>
+          <label>Faction
+            <select id="setFaction"><option>Any</option><option>BEAR</option><option>USEC</option></select>
+          </label>
+          <label class="check"><input type="checkbox" id="setIntel"> Intel Center level 3 (lower flea fees)</label>
+          <label>Hideout Management skill <input type="number" id="setHM" min="0" max="51"></label>
+          <label class="check"><input type="checkbox" id="setKappa"> Only count Kappa-required quests</label>
+          <label class="check"><input type="checkbox" id="setNoHideout"> My hideout is done (ignore hideout needs)</label>
+        </fieldset>
+        <fieldset>
+          <legend>Hideout levels built</legend>
+          <div id="stations" class="stations"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Data</legend>
+          <p class="hint" id="dataInfo"></p>
+          <div class="row gap">
+            <button class="btn" id="refresh">Refresh prices now</button>
+            <button class="btn ghost" id="resetQuests">Clear completed quests</button>
+          </div>
+          <p class="hint">Everything here is saved in this browser only. Prices and quests come live from the free <a href="https://tarkov.dev" target="_blank" rel="noopener">tarkov.dev</a> API.</p>
+        </fieldset>
+      </div>
+    </section>
+  </main>
+
+  <datalist id="itemNames"></datalist>
+  <footer class="foot">Fan-made tool. Not affiliated with Battlestate Games. Prices are estimates; check the flea before you list.</footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

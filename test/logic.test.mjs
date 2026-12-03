@@ -78,7 +78,12 @@ t('Per-slot value divides by item size', () => {
 const match = buildMatcher(data.items);
 t('Matcher: exact short name', () => assert.equal(match('LEDX').item.id, 'ledx'));
 t('Matcher: prefers base item over preset for shared short name', () => assert.equal(match('M4A1').item.id, 'm4'));
-t('Matcher: full-name guess wins', () => assert.equal(match('xx', 'Graphics card').item.id, 'gpu'));
+t('Matcher: a guess that fits the tile text is used', () => assert.equal(match('GPU', 'Graphics card').how, 'short name'));
+t('Matcher: a guess the tile text does not support is only a flagged fallback', () => {
+  const m = match('xx', 'Graphics card');
+  assert.equal(m.item.id, 'gpu');
+  assert.equal(m.how, 'guess');
+});
 t('Matcher: OCR typo still matches', () => assert.equal(match('Tushonca').item.id, 'tush'));
 t('Matcher: junk is rejected', () => assert.equal(match('qqzz').item, null));
 
@@ -104,6 +109,27 @@ t('Dog tags: unknown faction falls back to the plain Dogtag item', () => {
 });
 t('Dog tags: "Bear" as part of another name is not a dog tag', () => {
   assert.notEqual(tagMatch('Bolts', 'Bolts').how, 'dog tag');
+});
+
+// Real misreads from a gear-screen scan.
+const keyItems = [
+  ...tagItems,
+  { id: 'labs', name: 'TerraGroup Labs access keycard', shortName: 'Access', types: ['keys'] },
+  { id: 'tgkey', name: 'TerraGroup meeting room key', shortName: 'TG meeting', types: ['keys'] },
+  { id: 'thicc', name: 'THICC Weapon case', shortName: 'THICC', types: ['container'] },
+];
+const km = buildMatcher(keyItems);
+t('Matcher: "TG meetin" is the meeting room key even when the AI guessed a Labs keycard', () => {
+  assert.equal(km('TG meetin', 'TerraGroup Labs access keycard').item.id, 'tgkey');
+});
+t('Matcher: a dog tag nickname is never a THICC case', () => {
+  assert.equal(km('Thiccie_S', 'Dogtag', { dogtag: true }).how, 'dog tag');
+  assert.equal(km('Thiccie_S', '', { dogtag: true }).item.id, 'customdogtags12345678910');
+  assert.notEqual(km('Thiccie_S', '').item?.id, 'thicc', 'a longer nickname does not fuzzy-match THICC');
+  assert.equal(km('Thiccie_S', 'THICC Weapon case').how, 'guess', 'a bare guess is flagged for checking');
+});
+t('Matcher: the dogtag flag keeps the faction', () => {
+  assert.equal(km('Dogtag USEC', '', { dogtag: true }).item.id, '59f32c3b86f77472a31742f0');
 });
 
 console.log(`\n${passed} tests passed`);

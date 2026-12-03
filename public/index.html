@@ -44,7 +44,7 @@
         <div class="drop-inner" id="dropInner">
           <strong>Drop stash screenshots here</strong>
           <span>or <button class="linkbtn" id="pick">choose files</button>, or press <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste</span>
-          <small>Add up to 10 at once: one per stash page or container. Keep item labels readable.</small>
+          <small>Add up to 30 at once. Best: use the in-game stash search so every item is laid out, and scroll a full page each time. Your equipped gear on the left is ignored. Keep item labels readable.</small>
         </div>
         <div class="shots" id="shots" hidden></div>
       </div>
@@ -52,7 +52,7 @@
         <button class="btn primary" id="analyze" disabled>Analyze screenshot</button>
         <button class="btn ghost" id="addShots" hidden>Add more</button>
         <button class="btn ghost" id="clearScan" hidden>Clear</button>
-        <label class="check overlap" id="overlapBox" hidden title="Turn on if the same items show up in more than one screenshot"><input type="checkbox" id="overlap"> My screenshots overlap (count each item once)</label>
+        <label class="check overlap" id="overlapBox" hidden title="On: a window that shows up in two screenshots is counted once. Turn off only if every screenshot shows different items."><input type="checkbox" id="overlap"> Same window or stash panel in several screenshots: count it once</label>
         <form class="manual" id="manualForm" autocomplete="off">
           <input list="itemNames" id="manualItem" placeholder="Add an item by name…" aria-label="Add item manually">
           <input type="number" id="manualCount" min="1" value="1" aria-label="Count">

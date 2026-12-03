@@ -27,22 +27,35 @@ let lastGood = null;
 // A bad or missing API key will fail on every model, so stop instead of trying the rest.
 const isKeyProblem = r => r.status === 401 || /api key|api_key/i.test(r.body?.error?.message || '');
 
-const PROMPT = `This is a screenshot of an Escape from Tarkov inventory or stash grid.
-Every item tile has a SHORT NAME printed in its top-right corner (for example "Salewa", "GPU", "M4A1", "Tushonka", "LEDX", "Bolts").
-Stackable items (ammo, money, some barter items) show a quantity number in the bottom-right corner.
+const PROMPT = `This is a screenshot from Escape from Tarkov. It can be:
+- the stash grid,
+- the character/gear screen: equipped gear slots on the LEFT, the stash grid on the RIGHT, and open container windows on top. Each window has a title bar with the container's name (for example "Tri-Zip", "T H I C C Item case", "Osprey MK4A (A)", "Junk box"). Windows can overlap each other,
+- a search or filtered view that shows matching items laid out in one list or grid.
 
-Return one entry per distinct item you can see:
-- label: the short name text exactly as printed on the tile
-- guess: the full in-game item name if you recognise it, otherwise ""
-- count: how many of that item are in the screenshot. Each separate tile is 1. Only use a number on the tile when it is a STACK SIZE: a plain number in the bottom-right corner of stackable items like ammo, money, or some barter items.
+LIST: every item tile inside the stash grid, inside an open container window, or in the search results.
+DO NOT LIST:
+- the equipped gear slots on the left side of the gear screen (earpiece, headwear, face cover, armband, body armor, eyewear, tactical rig, the player's own dog tag slot, secure container / pouch, sheath, holster, on sling, on back, backpack, pockets, special slots) and the quick-use bar,
+- window title bars, tab names, menu text, money balances, health, weight or any other interface text,
+- tiles that are mostly covered or cut off at the edge so the name cannot be read,
+- items hidden inside containers that are not open.
+A container tile itself (a case, backpack or rig lying in the stash grid) IS an item: list it once.
+
+Every item tile has a SHORT NAME printed in its top-right corner (for example "Salewa", "GPU", "M4A1", "Tushonka", "LEDX", "Bolts", "TG meeting").
+
+For each entry return:
+- label: the short name text exactly as printed on the tile. Copy the letters; do not expand or correct them.
+- guess: the full in-game item name ONLY if you are sure it is the item whose short name is printed on the tile, otherwise "". Never guess from a word that only looks similar.
+- where: the title of the window the tile is in, exactly as shown; "stash" for the stash grid; "search" for a search results view.
+- count: each separate tile is 1. Only use a number on the tile when it is a STACK SIZE: a plain number in the bottom-right corner of stackable items like ammo, money or some barter items.
   Do NOT treat these as counts: durability, uses or resource numbers like "85/100", "0/40", "400/400" or "3/3", armor class, ammo loaded in a magazine, key uses, or the level number on a dog tag. Those tiles count as 1.
-- fir: true only if the tile shows the small "found in raid" checkmark icon, otherwise false
+- fir: true only if the tile shows the small "found in raid" checkmark icon, otherwise false.
+- dogtag: true only for dog tags, otherwise false.
 
-Dog tags are different: a dog tag tile shows a small metal tag picture and a dead player's NICKNAME (often with a level number) instead of a short name. Never use the nickname as the label.
-- For dog tags, set label and guess to "Dogtag BEAR" or "Dogtag USEC" when the tile, the tag picture or any visible text shows the faction, otherwise "Dogtag".
-- Each dog tag tile counts as 1. Combine all dog tags of the same faction into one entry.
+Dog tags: a dog tag tile shows a small metal tag picture, a dead player's NICKNAME at the top (like "Killa_Hunter99" or "Thiccie_S") and usually a level number at the bottom. The nickname is NOT an item name: never use it as the label or guess, and never turn it into an item ("Thiccie" is not a THICC case).
+- For a dog tag set dogtag true, and set label and guess to "Dogtag BEAR" or "Dogtag USEC" when the faction is visible, otherwise "Dogtag".
+- Combine all dog tags of the same faction in the same window into one entry, with count = number of tags.
 
-Rules: count every tile once; never list the same tile twice. Only list items that are actually visible. Do not list items hidden inside closed containers. Do not invent items. If a label is unreadable, skip it.`;
+Combine identical items in the same window into one entry and add their counts. Never list the same tile twice. Only list items that are actually visible; do not invent items. If a label is unreadable, skip it.`;
 
 const SCHEMA = {
   type: 'ARRAY',
@@ -53,6 +66,8 @@ const SCHEMA = {
       guess: { type: 'STRING' },
       count: { type: 'INTEGER' },
       fir: { type: 'BOOLEAN' },
+      where: { type: 'STRING' },
+      dogtag: { type: 'BOOLEAN' },
     },
     required: ['label', 'count'],
   },
@@ -109,7 +124,7 @@ function readItems(body) {
   return items
     .filter(x => x && typeof x.label === 'string' && x.label.trim())
     .slice(0, 300)
-    .map(x => ({ label: x.label.trim(), guess: String(x.guess || '').trim(), count: Math.max(1, Math.min(1_000_000, parseInt(x.count, 10) || 1)), fir: !!x.fir }));
+    .map(x => ({ label: x.label.trim(), guess: String(x.guess || '').trim(), count: Math.max(1, Math.min(1_000_000, parseInt(x.count, 10) || 1)), fir: !!x.fir, where: String(x.where || 'stash').trim().slice(0, 60) || 'stash', dogtag: !!x.dogtag }));
 }
 
 export default async (req) => {
@@ -171,6 +186,7 @@ function failure(tried) {
 
 export const config = {
   path: '/api/scan',
-  // Netlify's built-in limit (works on the free plan): at most 10 scans per minute from one IP address.
-  rateLimit: { windowLimit: 10, windowSize: 60, aggregateBy: ['ip', 'domain'] },
+  // Netlify's built-in limit (works on the free plan): at most 20 scans per minute from one IP address.
+  // The page waits and retries when it hits this, so long batches of screenshots still finish.
+  rateLimit: { windowLimit: 20, windowSize: 60, aggregateBy: ['ip', 'domain'] },
 };

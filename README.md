@@ -21,11 +21,12 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 
 ## Inventory tab
 
-- Scan up to 10 screenshots at once, then press **Add these to my inventory** (or **Replace my inventory with these** after scanning your whole stash). You can also add items by name and change counts by hand.
+- Scan up to 30 screenshots at once (the best source is the in-game stash search, which lays every item out instead of hiding them in containers), then press **Add these to my inventory** (or **Replace my inventory with these** after scanning your whole stash). You can also add items by name and change counts by hand.
 - Each item keeps a total count and how many are Found in Raid, so FIR-only hand-ins are checked properly.
 - Adding to the inventory only adds what changed since the last add, so pressing the button twice, or adding again after scanning more screenshots, never counts anything twice.
-- If your screenshots overlap, tick **My screenshots overlap**: an item seen in several screenshots is then counted once (the biggest count from any one screenshot) instead of added together. Each result says which screenshots it was seen in.
-- Dog tags (whose tiles show a player's nickname, not an item name) are read as BEAR or USEC tags. Quests that need tags from players of a minimum level show it.
+- The scan ignores your equipped gear on the left of the gear screen and records which window (stash, or a container window such as "Junk" or "Tri-Zip") each item is in. With **Same window or stash panel in several screenshots: count it once** ticked (on by default), a window that shows up in several screenshots is counted once, and different windows add up. Untick it only when every screenshot shows different items (for example, search results scrolled a full page at a time).
+- The short name printed on the tile decides the item. The AI's guess of the full name is only used when the tile text matches nothing, and then the result says "the AI guessed it: check it".
+- Dog tags (whose tiles show a player's nickname, not an item name) are read as BEAR or USEC tags, and a nickname is never mistaken for an item. Quests that need tags from players of a minimum level show it.
 - Filter by category, search, show only items needed for quests or hideout, only items safe to sell, or only FIR items.
 - **What I can build** checks the next level of every hideout area against your items, plus the other areas it needs first. Trader loyalty and skill levels are listed but not checked.
 - **Quests I can hand in** lists open quests you hold items for, ready ones first.
@@ -52,7 +53,7 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 
 - The AI reads the short-name labels on item tiles. Small or cluttered screenshots cause misreads; the page flags fuzzy matches and lets you correct any row.
 - Gemini's free tier is rate limited and Google may use free-tier inputs to improve its products. If friends hit limits, enable billing on the key.
-- Scans are limited to 10 per minute per IP address (Netlify's built-in rate limit, free on all plans). Without `SCAN_PASSCODE`, anyone with the URL can still use your key's quota within that limit.
+- Scans are limited to 20 per minute per IP address (the page waits and carries on when it hits the limit) (Netlify's built-in rate limit, free on all plans). Without `SCAN_PASSCODE`, anyone with the URL can still use your key's quota within that limit.
 - If a Gemini model is retired, rate limited, overloaded or unreachable, the function tries the next one and remembers which one worked. A bad key stops straight away with Google's error message. If nothing works, the error lists what each model said.
 
 ## Tests

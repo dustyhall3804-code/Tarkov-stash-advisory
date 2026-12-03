@@ -245,19 +245,45 @@ export function buildMatcher(items) {
   }
   const prefer = list => list.slice().sort((a, b) => ((a.types || []).includes('preset') - (b.types || []).includes('preset')))[0];
 
-  return function match(label, guess) {
+  // The short name printed on the tile is what the AI actually read; its "guess" of the full name is
+  // only a hint. A guess that does not fit the printed text (a "TG meetin" key guessed as a Labs keycard,
+  // a dog tag nickname "Thiccie_S" guessed as a THICC case) must never beat the printed text.
+  // Fuzzy matches on the printed text only between names of similar length, so a nickname such as
+  // "Thiccie" does not match the much shorter "THICC".
+  const close = (a, b) => { const x = norm(a).length, y = norm(b).length; return x && y && Math.min(x, y) / Math.max(x, y) >= 0.7; };
+  const agrees = (s, it) => !s || norm(it.name).includes(s) || norm(it.shortName).startsWith(s) || (close(s, it.shortName) && similarity(s, it.shortName) >= 0.5);
+
+  return function match(label, guess, { dogtag = false } = {}) {
+    if (dogtag) {
+      const t = matchDogtag(tags, `dogtag ${label || ''}`, guess);
+      if (t) return t;
+    }
     const tag = matchDogtag(tags, label, guess);
     if (tag) return tag;
     const s = norm(label), g = norm(guess);
-    if (g && byName.has(g)) return { item: byName.get(g), score: 1, how: 'name' };
-    if (s && byShort.has(s)) return { item: prefer(byShort.get(s)), score: 1, how: 'short name' };
+    const guessed = g ? byName.get(g) : null;
+    if (s && byShort.has(s)) {
+      const list = byShort.get(s);
+      return { item: (guessed && list.includes(guessed)) ? guessed : prefer(list), score: 1, how: 'short name' };
+    }
+    if (guessed && agrees(s, guessed)) return { item: guessed, score: 1, how: 'name' };
     if (s && byName.has(s)) return { item: byName.get(s), score: 1, how: 'name' };
     let best = null;
     for (const it of items) {
-      const sc = Math.max(similarity(label, it.shortName), guess ? similarity(guess, it.name) : 0);
+      if (!close(label, it.shortName)) continue;
+      const sc = similarity(label, it.shortName);
       if (!best || sc > best.score) best = { item: it, score: sc, how: 'fuzzy' };
     }
-    return best && best.score >= 0.55 ? best : { item: null, score: best?.score || 0, how: 'none' };
+    if (best && best.score >= 0.6) return best;
+    // Nothing fits the printed text: fall back to the guess, flagged so the page asks you to check it.
+    if (guessed) return { item: guessed, score: 0.5, how: 'guess' };
+    let byGuess = null;
+    if (guess) for (const it of items) {
+      const sc = similarity(guess, it.name);
+      if (!byGuess || sc > byGuess.score) byGuess = { item: it, score: sc, how: 'guess' };
+    }
+    if (byGuess && byGuess.score >= 0.7) return byGuess;
+    return { item: null, score: Math.max(best?.score || 0, byGuess?.score || 0), how: 'none' };
   };
 }
 
@@ -440,21 +466,42 @@ export function useForQuest(inv, plan) {
 }
 
 // ---------- Scan rows: counting across several screenshots ----------
-// A scan row keeps how many it saw in each screenshot: shots = { [screenshotId]: count, manual: count }.
-// Normally those add up. When the screenshots overlap, the same tile can show up in two of them,
-// so "overlap" mode takes the biggest single-screenshot count instead (plus anything typed in by hand).
+// A scan row keeps how many it saw in each screenshot, split by where on screen:
+//   shots = { [screenshotId]: { [window or "stash"]: count }, manual: count }.
+// Normally everything adds up. When screenshots overlap (the stash panel or the same container window
+// shows up again), "overlap" mode counts each window once: the biggest count seen for that window in any
+// one screenshot, then adds the different windows together, plus anything typed in by hand.
 // A count the person typed into the row (row.manual) always wins.
+export const whereKey = w => String(w || 'stash').toLowerCase().replace(/\s+/g, ' ').trim() || 'stash';
+const perWhere = v => (typeof v === 'number' ? { '': v } : v || {});
+
 export function rowCount(row, overlap = false) {
   if (row.manual != null) return row.manual;
   const shots = row.shots || {};
-  const seen = Object.entries(shots).filter(([k]) => k !== 'manual').map(([, n]) => n);
-  const fromShots = seen.length ? (overlap ? Math.max(...seen) : seen.reduce((a, b) => a + b, 0)) : 0;
+  let fromShots = 0;
+  const most = new Map();
+  for (const [k, v] of Object.entries(shots)) {
+    if (k === 'manual') continue;
+    for (const [w, n] of Object.entries(perWhere(v))) {
+      if (overlap) most.set(w, Math.max(most.get(w) || 0, n));
+      else fromShots += n;
+    }
+  }
+  if (overlap) for (const n of most.values()) fromShots += n;
   return Math.max(1, fromShots + (shots.manual || 0));
 }
 
+// Total seen in one screenshot (all windows together).
+export const shotTotal = v => Object.values(perWhere(v)).reduce((a, b) => a + b, 0);
+
 export function mergeShots(a = {}, b = {}) {
   const out = { ...a };
-  for (const [k, n] of Object.entries(b)) out[k] = (out[k] || 0) + n;
+  for (const [k, v] of Object.entries(b)) {
+    if (k === 'manual') { out.manual = (out.manual || 0) + v; continue; }
+    const m = { ...perWhere(out[k]) };
+    for (const [w, n] of Object.entries(perWhere(v))) m[w] = (m[w] || 0) + n;
+    out[k] = m;
+  }
   return out;
 }
 

@@ -1,6 +1,6 @@
 import {
   CATEGORY_FILTERS, DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, priceInfo, slots, isCurrency, totalNeeded,
-  dogtagItems, rowCount, mergeShots, pendingForInventory, invAdd, invSet, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
+  dogtagItems, rowCount, mergeShots, shotTotal, whereKey, pendingForInventory, invAdd, invSet, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
 } from './logic.js';
 import { initMaps } from './maps.js';
 
@@ -194,7 +194,7 @@ document.addEventListener('paste', e => {
 });
 $('#addShots').addEventListener('click', () => $('#file').click());
 
-const MAX_SHOTS = 10; // the scan function allows 10 per minute per person
+const MAX_SHOTS = 30; // more than 20 in a minute hits the scan limit; the page waits and carries on
 const pendingImages = () => state.images.filter(i => !i.done);
 
 function addImages(files) {
@@ -301,8 +301,22 @@ async function postScan(image) {
     body = await res.json().catch(() => ({}));
     if (res.status === 401) setPasscode('');
   }
-  if (!res.ok) throw new Error(body.error || `Scan failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(body.error || `Scan failed (${res.status})`), { status: res.status });
   return body;
+}
+
+// Netlify allows 20 scans a minute and Gemini's free tier has its own per-minute limit.
+// When either says "slow down", wait with a countdown and try the same screenshot again.
+async function postScanPaced(image, label) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await postScan(image); } catch (e) {
+      if (e.status !== 429 || attempt >= 3) throw e;
+      for (let left = 60; left > 0; left--) {
+        showMsg(`<span class="spinner"></span>Hit the per-minute scan limit. Carrying on with ${label} in ${left} s…`);
+        await new Promise(r => setTimeout(r, 1000));
+      }
+    }
+  }
 }
 
 $('#analyze').addEventListener('click', async () => {
@@ -317,7 +331,7 @@ $('#analyze').addEventListener('click', async () => {
     renderShots();
     showMsg(`<span class="spinner"></span>Reading screenshot ${todo.length > 1 ? `${n + 1} of ${todo.length}` : ''}… this takes 5 to 20 seconds${todo.length > 1 ? ' each' : ''}.`);
     try {
-      const body = await postScan(await shrink(im.file));
+      const body = await postScanPaced(await shrink(im.file), `screenshot ${n + 1} of ${todo.length}`);
       addScanned(body.items || [], im.id);
       found += (body.items || []).length;
       im.done = true;
@@ -341,8 +355,8 @@ $('#analyze').addEventListener('click', async () => {
 
 function addScanned(list, shotId) {
   for (const x of list) {
-    const m = state.match(x.label, x.guess);
-    addRow({ label: x.label, guess: x.guess, shots: { [shotId]: x.count }, fir: x.fir, item: m.item, score: m.score, how: m.how });
+    const m = state.match(x.label, x.guess, { dogtag: x.dogtag });
+    addRow({ label: x.label, guess: x.guess, shots: { [shotId]: { [whereKey(x.where)]: x.count } }, fir: x.fir, item: m.item, score: m.score, how: m.how });
   }
   renderScan();
 }
@@ -360,8 +374,9 @@ function addRow(row) {
   syncCounts();
 }
 
-let overlap = false;
-try { overlap = localStorage.getItem('tsa-overlap') === '1'; } catch { /* storage blocked */ }
+// On by default: gear-screen screenshots almost always show the stash panel or a window again.
+let overlap = true;
+try { overlap = localStorage.getItem('tsa-overlap') !== '0'; } catch { /* storage blocked */ }
 $('#overlap').checked = overlap;
 $('#overlap').addEventListener('change', e => {
   overlap = e.target.checked;
@@ -376,9 +391,9 @@ function syncCounts() {
 function shotBreakdown(r) {
   const keys = Object.keys(r.shots || {}).filter(k => k !== 'manual');
   if (keys.length < 2) return '';
-  const parts = keys.map(k => { const i = state.images.findIndex(im => im.id === k); return `#${i < 0 ? '?' : i + 1} ×${r.shots[k]}`; });
+  const parts = keys.map(k => { const i = state.images.findIndex(im => im.id === k); return `#${i < 0 ? '?' : i + 1} ×${shotTotal(r.shots[k])}`; });
   return overlap
-    ? ` · in ${keys.length} screenshots (${parts.join(', ')}), counted once`
+    ? ` · in ${keys.length} screenshots (${parts.join(', ')}), each window counted once`
     : ` · <span class="warn">in ${keys.length} screenshots (${parts.join(', ')}), added together. Same tiles? Tick "My screenshots overlap".</span>`;
 }
 
@@ -406,7 +421,7 @@ function renderScan() {
   const anyAdded = state.scanRows.some(r => r.added);
   $('#invAddScan').disabled = !pending;
   $('#invAddScan').textContent = !pending ? 'All added to my inventory' : anyAdded ? `Add the ${pending} new or changed item${pending > 1 ? 's' : ''}` : 'Add these to my inventory';
-  $('#overlapBox').hidden = state.images.filter(i => i.done).length < 2 && !overlap;
+  $('#overlapBox').hidden = state.images.filter(i => i.done).length < 2;
   if (!state.scanRows.length || !state.data) { box.innerHTML = ''; sum.hidden = true; return; }
   const rows = state.scanRows.map(r => ({ r, v: r.item ? verdictFor(r.item, r.count, { fir: r.fir }) : null }));
   rows.sort((a, b) => (a.v ? ORDER[a.v.verdict] ?? 5 : -1) - (b.v ? ORDER[b.v.verdict] ?? 5 : -1) || (b.v?.value || 0) - (a.v?.value || 0));
@@ -442,7 +457,8 @@ function renderScan() {
     const priceLine = p.fleaNet
       ? `Flea net ${rub(p.fleaNet)} · ${p.trader ? `${esc(p.trader.name)} ${rub(p.trader.price)}` : 'no trader'}`
       : `${p.trader ? `${esc(p.trader.name)} ${rub(p.trader.price)}` : 'No buyer'}`;
-    const lowConf = r.how === 'fuzzy' ? ` · <span class="down">fuzzy match ${Math.round(r.score * 100)}%, check it</span>` : '';
+    const lowConf = r.how === 'fuzzy' ? ` · <span class="down">fuzzy match ${Math.round(r.score * 100)}%, check it</span>`
+      : r.how === 'guess' ? ` · <span class="down">the tile text did not match this item, the AI guessed it: check it</span>` : '';
     return `<div class="res" data-id="${esc(r.id)}">
       <img class="ico" src="${esc(it.iconLink)}" alt="" loading="lazy">
       <div>

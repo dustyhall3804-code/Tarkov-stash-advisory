@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { data as base } from './mock-data.mjs';
-import { DEFAULT_SETTINGS, rowCount, mergeShots, pendingForInventory, groupQuests, progressGroup, invAdd, invSet, invTake, haveFor, hideoutPlan, questPlan, useForHideout, useForQuest } from '../public/logic.js';
+import { DEFAULT_SETTINGS, rowCount, mergeShots, shotTotal, whereKey, pendingForInventory, groupQuests, progressGroup, invAdd, invSet, invTake, haveFor, hideoutPlan, questPlan, useForHideout, useForQuest } from '../public/logic.js';
 
 const S = (o = {}) => ({ ...DEFAULT_SETTINGS, stationLevels: {}, completedTasks: [], ...o });
 // Add a second station so station-level requirements can be checked.
@@ -133,6 +133,24 @@ t('scan rows: counts from several screenshots add up, or count once when they ov
   assert.equal(rowCount(stacks, false), 95);
   assert.equal(rowCount(stacks, true), 65, 'overlap: biggest screenshot plus typed-in');
   assert.equal(rowCount({ shots: { a: 3 }, manual: 1 }, false), 1, 'a typed count wins');
+});
+t('scan rows: overlap counts each window once, and different windows add up', () => {
+  // The stash panel shows 1 Tri-Zip in three screenshots; the Junk window shows 25 tags in two.
+  let row = { shots: {} };
+  row.shots = mergeShots(row.shots, { a: { stash: 1 } });
+  row.shots = mergeShots(row.shots, { b: { stash: 1 } });
+  row.shots = mergeShots(row.shots, { c: { stash: 1 } });
+  assert.equal(rowCount(row, true), 1);
+  assert.equal(rowCount(row, false), 3);
+  const tags = { shots: mergeShots({ a: { junk: 25 } }, { b: { junk: 25, 'osprey mk4a (a)': 2 } }) };
+  assert.equal(rowCount(tags, true), 27, 'Junk once (25) plus the 2 in the Osprey');
+  assert.equal(shotTotal(tags.shots.b), 27);
+  assert.equal(whereKey('  Osprey   MK4A (A) '), 'osprey mk4a (a)');
+  assert.equal(whereKey(''), 'stash');
+});
+t('scan rows: two entries for the same window in one screenshot add up', () => {
+  const row = { shots: mergeShots({ a: { junk: 2 } }, { a: { junk: 3 } }) };
+  assert.equal(rowCount(row, true), 5);
 });
 t('scan rows: adding to the inventory twice only adds the difference', () => {
   const row = { count: 3, added: 0 };

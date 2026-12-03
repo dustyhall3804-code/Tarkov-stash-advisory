@@ -2,7 +2,9 @@
 
 Screenshot your Escape from Tarkov stash, get a keep / sell-to-flea / sell-to-trader call for every item.
 
-- **Prices, quests and hideout needs** load live from the free tarkov.dev API in each visitor's browser (cached 15 min). Nothing to update after a wipe or season reset.
+- **Prices, quests and hideout needs** come from the free tarkov.dev data through this site's `/api/data` function (refreshed every 15 min). Nothing to update after a wipe or season reset.
+  - If the tarkov.dev API is down, the function reads tarkov.dev's backup data files (json.tarkov.dev) instead.
+  - If both are down, it serves the last prices that worked (saved in Netlify Blobs, kept across redeploys) and the page says how old they are. Each browser also keeps its own last copy.
 - **Screenshot reading** goes through a Netlify Function that calls Google Gemini. Your API key stays on the server.
 - **Per-person progress** (level, faction, finished quests, hideout levels, PvP/PvE) is saved in each friend's own browser.
 
@@ -25,6 +27,8 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 
 ## Limits to know
 
+- The Analyze button stays off until prices have loaded: it needs the item list to match what the AI reads. On a brand-new site, prices must load once successfully before there is a saved copy to fall back on.
+
 - The AI reads the short-name labels on item tiles. Small or cluttered screenshots cause misreads; the page flags fuzzy matches and lets you correct any row.
 - Gemini's free tier is rate limited and Google may use free-tier inputs to improve its products. If friends hit limits, enable billing on the key.
 - Scans are limited to 10 per minute per IP address (Netlify's built-in rate limit, free on all plans). Without `SCAN_PASSCODE`, anyone with the URL can still use your key's quota within that limit.
@@ -32,4 +36,4 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 
 ## Tests
 
-`npm test` runs the decision logic tests and the scan function tests (with a fake Gemini, no key or network needed).
+`npm test` runs the decision logic tests, the scan function tests (with a fake Gemini) and the data function tests (with a small fake tarkov.dev dataset). No key or network needed.

@@ -2,31 +2,11 @@ import {
   CATEGORY_FILTERS, DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, priceInfo, slots, isCurrency, totalNeeded,
 } from './logic.js';
 
-const API = 'https://api.tarkov.dev/graphql';
+// Prices, quests and hideout data come from this site's own /api/data function, which gets them from
+// tarkov.dev (or its backup files) and keeps the last good copy for when tarkov.dev is down.
 const CACHE_MINUTES = 15;
+const CACHE_NAME = 'tsa-v2';
 const PAGE = 100;
-
-const QUERY = `query StashAdvisor($gm: GameMode) {
-  items(gameMode: $gm) {
-    id name shortName normalizedName width height basePrice avg24hPrice lastLowPrice changeLast48hPercent
-    types iconLink wikiLink minLevelForFlea
-    category { name parent { name } }
-    sellFor { priceRUB vendor { name normalizedName } }
-  }
-  tasks(gameMode: $gm) {
-    id name minPlayerLevel kappaRequired factionName wikiLink
-    trader { name }
-    objectives {
-      id type optional description
-      ... on TaskObjectiveItem { count foundInRaid items { id } }
-    }
-  }
-  hideoutStations(gameMode: $gm) {
-    id name normalizedName
-    levels { level itemRequirements { count quantity attributes { name value } item { id category { name parent { name } } } } }
-  }
-  fleaMarket(gameMode: $gm) { enabled minPlayerLevel sellOfferFeeRate sellRequirementFeeRate }
-}`;
 
 // ---------- state ----------
 const $ = s => document.querySelector(s);
@@ -63,35 +43,50 @@ function setStatus(text, err = false) {
 }
 
 // ---------- data ----------
+// Returns { snap, stale, problem }. snap = { savedAt, source, data }.
+// Uses this browser's copy if it is under 15 minutes old. If the site can't supply data at all,
+// falls back to this browser's last copy, however old, rather than showing nothing.
 async function fetchData(gameMode, force = false) {
-  const cacheKey = `${API}?mode=${gameMode}`;
+  const cacheKey = `/api/data/${gameMode}`;
   let cache = null;
-  try { cache = await caches.open('tsa-v1'); } catch { /* no Cache API */ }
-  if (cache && !force) {
-    const hit = await cache.match(cacheKey);
-    const at = Number(hit?.headers.get('x-saved-at') || 0);
-    if (hit && Date.now() - at < CACHE_MINUTES * 60000) return { json: await hit.json(), at };
+  try { cache = await caches.open(CACHE_NAME); } catch { /* no Cache API */ }
+  const readCache = async () => {
+    try { const hit = await cache?.match(cacheKey); return hit ? await hit.json() : null; } catch { return null; }
+  };
+  if (!force) {
+    const mine = await readCache();
+    if (mine?.data?.items?.length && Date.now() - mine.fetchedAt < CACHE_MINUTES * 60000) return { snap: mine, stale: mine.stale, problem: mine.problem };
   }
-  const res = await fetch(API, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query: QUERY, variables: { gm: gameMode } }),
-  });
-  if (!res.ok) throw new Error(`tarkov.dev returned ${res.status}`);
-  const json = await res.json();
-  if (!json.data?.items?.length) throw new Error(json.errors?.[0]?.message || 'No item data returned');
-  const at = Date.now();
-  if (cache) {
-    await cache.put(cacheKey, new Response(JSON.stringify(json), { headers: { 'Content-Type': 'application/json', 'x-saved-at': String(at) } })).catch(() => {});
+  try {
+    const res = await fetch(cacheKey, { cache: 'no-store' });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Server returned ${res.status}`);
+    if (!body.data?.items?.length) throw new Error('No item data returned');
+    const entry = { ...body, fetchedAt: Date.now() };
+    await cache?.put(cacheKey, new Response(JSON.stringify(entry), { headers: { 'Content-Type': 'application/json' } })).catch(() => {});
+    return { snap: body, stale: body.stale, problem: body.problem };
+  } catch (e) {
+    const mine = await readCache();
+    if (mine?.data?.items?.length) return { snap: mine, stale: true, problem: e.message };
+    throw e;
   }
-  return { json, at };
+}
+
+function ago(ms) {
+  const min = Math.round((Date.now() - ms) / 60000);
+  if (min < 2) return 'just now';
+  if (min < 90) return `${min} minutes ago`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `${h} hours ago`;
+  return `${Math.round(h / 24)} days ago`;
 }
 
 async function loadData(force = false) {
-  setStatus('<span class="spinner"></span>Loading live prices from tarkov.dev…');
+  setStatus('<span class="spinner"></span>Loading prices…');
   try {
-    const { json, at } = await fetchData(state.settings.gameMode, force);
-    const d = json.data;
+    const { snap, stale, problem } = await fetchData(state.settings.gameMode, force);
+    const d = snap.data;
+    const at = snap.savedAt;
     d.items = d.items.filter(i => i && i.name);
     state.data = d;
     state.loadedAt = at;
@@ -103,13 +98,30 @@ async function loadData(force = false) {
     renderStations();
     renderTraderFilter();
     const mode = state.settings.gameMode === 'pve' ? 'PvE' : 'PvP';
-    setStatus(`${mode} · ${fmt(d.items.length)} items · ${fmt(d.tasks.length)} quests<br>prices from ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
-    $('#dataInfo').textContent = `Last loaded ${new Date(at).toLocaleString()}. Cached for ${CACHE_MINUTES} minutes.`;
+    const when = new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (stale) {
+      setStatus(`${mode} · ${fmt(d.items.length)} items<br>tarkov.dev is down: using prices from ${esc(ago(at))} <button class="linkbtn" id="retry">Retry</button>`, true);
+      $('#retry')?.addEventListener('click', () => loadData(true));
+    } else {
+      setStatus(`${mode} · ${fmt(d.items.length)} items · ${fmt(d.tasks.length)} quests<br>prices from ${when}`);
+    }
+    const via = snap.source === 'backup' ? ' (from tarkov.dev\'s backup files; the main API was down)' : '';
+    $('#dataInfo').textContent = `Prices saved ${new Date(at).toLocaleString()}${via}.${stale ? ` Could not refresh: ${problem || 'unknown error'}.` : ''} This page re-checks every ${CACHE_MINUTES} minutes.`;
     renderAll();
+    $('#analyze').disabled = !state.imageFile;
+    if (state.imageFile && $('#scanMsg').dataset.waiting) showMsg('');
   } catch (e) {
-    setStatus(`Could not load prices: ${esc(e.message)}. <button class="linkbtn" id="retry">Retry</button>`, true);
+    setStatus(`Could not load prices: ${esc(e.message)} <button class="linkbtn" id="retry">Retry</button>`, true);
     $('#retry')?.addEventListener('click', () => loadData(true));
+    $('#analyze').disabled = true;
+    if (state.imageFile) waitingMsg();
   }
+}
+
+// The scan needs the item list to turn the labels it reads into real items, so it waits for prices.
+function waitingMsg() {
+  showMsg('Screenshot ready. Analyze turns on once prices have loaded (see the top right); it needs the item list to match what it reads.', true);
+  $('#scanMsg').dataset.waiting = '1';
 }
 
 function recomputeNeeds() {
@@ -162,6 +174,7 @@ function setImage(file) {
   $('#dropInner').hidden = true;
   $('#analyze').disabled = !state.data;
   $('#clearScan').hidden = false;
+  if (!state.data) waitingMsg();
 }
 
 $('#clearScan').addEventListener('click', () => {
@@ -192,6 +205,7 @@ async function shrink(file, maxW = 2560) {
 
 function showMsg(text, err = false) {
   const el = $('#scanMsg');
+  delete el.dataset.waiting;
   el.hidden = !text;
   el.innerHTML = text;
   el.classList.toggle('err', err);
@@ -534,4 +548,4 @@ function bindSettings() {
 }
 
 bindSettings();
-loadData().then(() => { if (state.imageFile) $('#analyze').disabled = false; });
+loadData();

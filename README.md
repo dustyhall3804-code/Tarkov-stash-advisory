@@ -19,6 +19,16 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 5. Recommended: also add `SCAN_PASSCODE` = any word you pick. Friends get asked for it the first time they scan, and their browser remembers it. Without it, anyone who finds the URL can spend your Gemini quota.
 6. Redeploy. Send your friends the URL (and the passcode).
 
+## Inventory tab
+
+- Scan up to 10 screenshots at once, then press **Add these to my inventory** (or **Replace my inventory with these** after scanning your whole stash). You can also add items by name and change counts by hand.
+- Each item keeps a total count and how many are Found in Raid, so FIR-only hand-ins are checked properly.
+- Filter by category, search, show only items needed for quests or hideout, only items safe to sell, or only FIR items.
+- **What I can build** checks the next level of every hideout area against your items, plus the other areas it needs first. Trader loyalty and skill levels are listed but not checked.
+- **Quests I can hand in** lists open quests you hold items for, ready ones first.
+- "Mark as built" and "Hand in" update your profile and take the used items out of your inventory. Both have Undo.
+- Saved in each person's browser, one inventory for PvP and one for PvE.
+
 ## Maps tab
 
 - 13 maps (images in `public/maps/`), with zoom (scroll, pinch, double-click, + / - keys), drag to move, and full screen.
@@ -43,4 +53,4 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 
 ## Tests
 
-`npm test` runs the decision logic tests, the scan function tests (with a fake Gemini) and the data function tests (with a small fake tarkov.dev dataset). No key or network needed.
+`npm test` runs the decision logic tests, the inventory tests, the scan function tests (with a fake Gemini) and the data function tests (with a small fake tarkov.dev dataset). No key or network needed.

@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { data as base } from './mock-data.mjs';
+import { DEFAULT_SETTINGS, invAdd, invSet, invTake, haveFor, hideoutPlan, questPlan, useForHideout, useForQuest } from '../public/logic.js';
+
+const S = (o = {}) => ({ ...DEFAULT_SETTINGS, stationLevels: {}, completedTasks: [], ...o });
+// Add a second station so station-level requirements can be checked.
+const data = structuredClone(base);
+data.hideoutStations.push({ id: 'h2', name: 'Vents', normalizedName: 'vents', levels: [
+  { level: 1, itemRequirements: [{ count: 1, item: { id: 'gpu' }, attributes: [{ name: 'foundInRaid', value: 'true' }] }],
+    stationLevelRequirements: [{ station: { normalizedName: 'lavatory', name: 'Lavatory' }, level: 1 }],
+    traderRequirements: [{ trader: { name: 'Mechanic' }, requirementType: 'level', value: 2 }],
+    skillRequirements: [{ name: 'Hideout Management', level: 5 }] },
+] });
+
+let passed = 0;
+const t = (name, fn) => { fn(); passed++; console.log('ok -', name); };
+
+t('adding stacks counts and FIR, never more FIR than total', () => {
+  const inv = {};
+  invAdd(inv, 'bolts', 3, 0);
+  invAdd(inv, 'bolts', 2, 2);
+  assert.deepEqual(inv.bolts, { n: 5, fir: 2 });
+  invSet(inv, 'bolts', 1, 4);
+  assert.deepEqual(inv.bolts, { n: 1, fir: 1 });
+  invSet(inv, 'bolts', 0, 0);
+  assert.equal(inv.bolts, undefined);
+});
+t('taking items uses non-FIR copies first unless FIR is required', () => {
+  const inv = { salewa: { n: 5, fir: 2 } };
+  assert.equal(invTake(inv, 'salewa', 3, false), 3);
+  assert.deepEqual(inv.salewa, { n: 2, fir: 2 });
+  assert.equal(invTake(inv, 'salewa', 5, true), 2);
+  assert.equal(inv.salewa, undefined);
+});
+t('FIR requirements only count FIR copies', () => {
+  const inv = { gpu: { n: 3, fir: 1 } };
+  assert.equal(haveFor(inv, 'gpu', true), 1);
+  assert.equal(haveFor(inv, 'gpu', false), 3);
+});
+t('hideout: next level is ready when items are in the inventory', () => {
+  const plans = hideoutPlan(data, S(), { bolts: { n: 1, fir: 0 } });
+  const lav = plans.find(p => p.normalizedName === 'lavatory');
+  assert.equal(lav.level, 1);
+  assert.ok(lav.ready);
+  assert.equal(plans[0].normalizedName, 'lavatory', 'ready ones come first');
+});
+t('hideout: money is listed, not counted as a missing item', () => {
+  const lav = hideoutPlan(data, S({ stationLevels: { lavatory: 1 } }), { bolts: { n: 2, fir: 0 } }).find(p => p.normalizedName === 'lavatory');
+  assert.equal(lav.level, 2);
+  assert.equal(lav.money, 100000);
+  assert.ok(lav.ready);
+});
+t('hideout: blocked until the other area is built; trader and skill needs listed', () => {
+  const inv = { gpu: { n: 1, fir: 1 } };
+  let v = hideoutPlan(data, S(), inv).find(p => p.normalizedName === 'vents');
+  assert.ok(v.itemsReady && !v.stationsMet && !v.ready);
+  assert.deepEqual(v.traders, ['Mechanic loyalty 2']);
+  assert.deepEqual(v.skills, ['Hideout Management 5']);
+  v = hideoutPlan(data, S({ stationLevels: { lavatory: 1 } }), inv).find(p => p.normalizedName === 'vents');
+  assert.ok(v.ready);
+});
+t('hideout: non-FIR copy does not satisfy a FIR need', () => {
+  const v = hideoutPlan(data, S({ stationLevels: { lavatory: 1 } }), { gpu: { n: 1, fir: 0 } }).find(p => p.normalizedName === 'vents');
+  assert.equal(v.ready, false);
+});
+t('hideout: fully built areas drop out', () => {
+  const plans = hideoutPlan(data, S({ stationLevels: { lavatory: 2, vents: 1 } }), {});
+  assert.equal(plans.length, 0);
+});
+t('quests: only quests you hold something for; ready ones first', () => {
+  const inv = { gpu: { n: 2, fir: 0 }, salewa: { n: 3, fir: 1 } };
+  const plans = questPlan(data, S({ level: 25 }), inv);
+  assert.deepEqual(plans.map(p => p.name), ['Farming Part 4', 'Shortage']);
+  assert.ok(plans[0].ready);
+  assert.equal(plans[1].ready, false, 'Shortage needs FIR Salewas');
+  assert.equal(plans[1].parts[0].have, 1);
+});
+t('quests: done and other-faction quests are left out; level lock is flagged', () => {
+  const inv = { gpu: { n: 2, fir: 0 }, bolts: { n: 9, fir: 0 } };
+  assert.equal(questPlan(data, S({ completedTasks: ['t2'], faction: 'BEAR' }), inv).length, 0);
+  assert.deepEqual(questPlan(data, S({ completedTasks: ['t2'], faction: 'USEC' }), inv).map(p => p.id), ['t3']);
+  const low = questPlan(data, S({ level: 10, faction: 'BEAR' }), inv).find(p => p.id === 't2');
+  assert.equal(low.levelOk, false);
+});
+t('handing in and building take the right items out', () => {
+  const inv = { gpu: { n: 3, fir: 1 }, bolts: { n: 2, fir: 0 } };
+  const q = questPlan(data, S({ level: 25 }), inv).find(p => p.id === 't2');
+  useForQuest(inv, q);
+  assert.deepEqual(inv.gpu, { n: 1, fir: 1 });
+  const lav = hideoutPlan(data, S(), inv).find(p => p.normalizedName === 'lavatory');
+  useForHideout(inv, lav);
+  assert.deepEqual(inv.bolts, { n: 1, fir: 0 });
+});
+
+t('hideout: a level that needs nothing (Stash 1) is skipped', () => {
+  const d = structuredClone(data);
+  d.hideoutStations.push({ id: 'h3', name: 'Stash', normalizedName: 'stash', levels: [{ level: 1, itemRequirements: [] }] });
+  assert.equal(hideoutPlan(d, S(), {}).some(p => p.normalizedName === 'stash'), false);
+});
+t('quests: "any of these" shows the item you actually hold', () => {
+  const d = structuredClone(data);
+  d.tasks.push({ id: 't9', name: 'Any meds', factionName: 'Any', trader: { name: 'Therapist' },
+    objectives: [{ id: 'o9', type: 'giveItem', count: 2, foundInRaid: false, items: [{ id: 'gpu' }, { id: 'salewa' }] }] });
+  const p = questPlan(d, S(), { salewa: { n: 2, fir: 0 } }).find(x => x.id === 't9');
+  assert.equal(p.parts[0].show, 'salewa');
+  assert.ok(p.ready);
+});
+
+console.log(`\ninventory: ${passed} tests passed`);

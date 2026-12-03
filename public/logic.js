@@ -238,3 +238,130 @@ export function buildMatcher(items) {
     return best && best.score >= 0.55 ? best : { item: null, score: best?.score || 0, how: 'none' };
   };
 }
+
+// ---------- Inventory: what you can build or hand in ----------
+// Inventory shape: { [itemId]: { n: total count, fir: how many of those are Found in Raid } }.
+
+export function invAdd(inv, id, count, firCount = 0) {
+  const cur = inv[id] || { n: 0, fir: 0 };
+  const n = Math.max(0, cur.n + count);
+  const fir = Math.min(n, Math.max(0, cur.fir + firCount));
+  if (n === 0) delete inv[id]; else inv[id] = { n, fir };
+  return inv;
+}
+
+export function invSet(inv, id, n, fir) {
+  n = Math.max(0, Math.floor(Number(n) || 0));
+  if (n === 0) { delete inv[id]; return inv; }
+  inv[id] = { n, fir: Math.min(n, Math.max(0, Math.floor(Number(fir) || 0))) };
+  return inv;
+}
+
+// How many of the item count toward a requirement (only FIR ones if FIR is required).
+export function haveFor(inv, id, firNeeded) {
+  const e = inv[id];
+  if (!e) return 0;
+  return firNeeded ? e.fir : e.n;
+}
+
+// Take `count` of an item out, using non-FIR copies first unless FIR is required.
+export function invTake(inv, id, count, firNeeded) {
+  const e = inv[id];
+  if (!e || count <= 0) return 0;
+  let took = 0;
+  if (firNeeded) {
+    took = Math.min(count, e.fir);
+    e.fir -= took; e.n -= took;
+  } else {
+    const plain = Math.min(count, e.n - e.fir);
+    const fir = Math.min(count - plain, e.fir);
+    e.n -= plain + fir; e.fir -= fir; took = plain + fir;
+  }
+  if (e.n <= 0) delete inv[id];
+  return took;
+}
+
+const isFirReq = r => (r.attributes || []).some(a => a.name === 'foundInRaid' && String(a.value) === 'true');
+
+// The next level of every hideout station, and whether your inventory covers it.
+export function hideoutPlan(data, settings, inv) {
+  const levels = settings.stationLevels || {};
+  const out = [];
+  for (const st of data.hideoutStations || []) {
+    const built = Number(levels[st.normalizedName] || 0);
+    const next = (st.levels || []).find(l => l.level === built + 1);
+    if (!next) continue;
+    const items = [];
+    let money = 0;
+    for (const r of next.itemRequirements || []) {
+      if (!r.item) continue;
+      const need = r.count || r.quantity || 1;
+      if (isCurrency(r.item)) { money += need; continue; }
+      const fir = isFirReq(r);
+      items.push({ id: r.item.id, need, fir, have: haveFor(inv, r.item.id, fir) });
+    }
+    const stations = (next.stationLevelRequirements || [])
+      .filter(r => r.station && r.station.normalizedName !== st.normalizedName)
+      .map(r => ({ name: r.station.name, level: r.level, met: Number(levels[r.station.normalizedName] || 0) >= r.level }));
+    const traders = (next.traderRequirements || []).filter(r => r.trader?.name)
+      .map(r => `${r.trader.name} ${r.requirementType === 'reputation' ? 'reputation' : 'loyalty'} ${r.value}`);
+    const skills = (next.skillRequirements || []).filter(r => r.name).map(r => `${r.name} ${r.level}`);
+    // A level that needs nothing at all (Stash 1) comes with the account: nothing to plan.
+    if (!items.length && !money && !stations.length && !traders.length && !skills.length) continue;
+    const itemsMet = items.filter(i => i.have >= i.need).length;
+    const stationsMet = stations.every(s => s.met);
+    out.push({
+      station: st.name, normalizedName: st.normalizedName, level: next.level,
+      items, money, stations, traders, skills,
+      itemsMet, itemsReady: itemsMet === items.length, stationsMet,
+      ready: itemsMet === items.length && stationsMet,
+      progress: items.length ? items.reduce((s, i) => s + Math.min(1, i.have / i.need), 0) / items.length : 1,
+    });
+  }
+  return out.sort((a, b) => b.ready - a.ready || b.stationsMet - a.stationsMet || b.progress - a.progress || a.station.localeCompare(b.station));
+}
+
+// Open quests with item hand-ins, and how much of each your inventory covers.
+// Only quests you hold at least one needed item for are returned.
+export function questPlan(data, settings, inv) {
+  const done = new Set(settings.completedTasks || []);
+  const out = [];
+  for (const t of data.tasks || []) {
+    if (done.has(t.id)) continue;
+    if (settings.faction !== 'Any' && t.factionName && t.factionName !== 'Any' && t.factionName !== settings.faction) continue;
+    if (settings.kappaOnly && !t.kappaRequired) continue;
+    const objs = (t.objectives || []).filter(o => HAND_IN_TYPES.has(o.type) && o.items?.length && !o.optional);
+    if (!objs.length) continue;
+    const parts = objs.map(o => {
+      const fir = !!o.foundInRaid;
+      const ids = o.items.map(x => x.id);
+      const have = ids.reduce((s, id) => s + haveFor(inv, id, fir), 0);
+      // For "any of these" hand-ins, show the one you hold most of.
+      const show = ids.reduce((b, id) => (haveFor(inv, id, fir) > haveFor(inv, b, fir) ? id : b), ids[0]);
+      return { ids, show, need: o.count || 1, fir, plant: o.type === 'plantItem', have };
+    });
+    if (!parts.some(p => p.have > 0)) continue;
+    const met = parts.filter(p => p.have >= p.need).length;
+    const levelOk = !t.minPlayerLevel || settings.level >= t.minPlayerLevel;
+    out.push({
+      id: t.id, name: t.name, trader: t.trader?.name, wikiLink: t.wikiLink, minPlayerLevel: t.minPlayerLevel || 0,
+      kappa: !!t.kappaRequired, parts, met, levelOk,
+      ready: met === parts.length,
+      progress: parts.reduce((s, p) => s + Math.min(1, p.have / p.need), 0) / parts.length,
+    });
+  }
+  return out.sort((a, b) => b.ready - a.ready || b.levelOk - a.levelOk || b.progress - a.progress || a.minPlayerLevel - b.minPlayerLevel || a.name.localeCompare(b.name));
+}
+
+// Remove what a built hideout level or a handed-in quest used up.
+export function useForHideout(inv, plan) {
+  for (const i of plan.items) invTake(inv, i.id, i.need, i.fir);
+  return inv;
+}
+export function useForQuest(inv, plan) {
+  for (const p of plan.parts) {
+    let left = p.need;
+    for (const id of p.ids) { if (left <= 0) break; left -= invTake(inv, id, left, p.fir); }
+  }
+  return inv;
+}

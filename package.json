@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Screenshot your Tarkov stash, get keep/sell calls from live tarkov.dev prices.",
   "scripts": {
-    "test": "node test/logic.test.mjs && node test/scan.test.mjs && node test/data.test.mjs"
+    "test": "node test/logic.test.mjs && node test/inventory.test.mjs && node test/scan.test.mjs && node test/data.test.mjs"
   },
   "engines": {
     "node": ">=22.12"

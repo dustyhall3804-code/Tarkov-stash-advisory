@@ -1,5 +1,6 @@
 import {
   CATEGORY_FILTERS, DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, priceInfo, slots, isCurrency, totalNeeded,
+  invAdd, invSet, hideoutPlan, questPlan, useForHideout, useForQuest,
 } from './logic.js';
 import { initMaps } from './maps.js';
 
@@ -23,7 +24,11 @@ const state = {
   match: null,
   needs: new Map(),
   scanRows: [],
-  imageFile: null,
+  images: [], // { id, file, url, done }
+  inv: {},
+  invFilter: 'all',
+  invView: 'items',
+  undo: null,
   priceFilter: 'all',
   priceShown: PAGE,
   loadedAt: null,
@@ -87,6 +92,7 @@ async function loadData(force = false) {
   try {
     const { snap, stale, problem } = await fetchData(state.settings.gameMode, force);
     const d = snap.data;
+    state.inv = loadInventory();
     const at = snap.savedAt;
     d.items = d.items.filter(i => i && i.name);
     state.data = d;
@@ -109,13 +115,13 @@ async function loadData(force = false) {
     const via = snap.source === 'backup' ? ' (from tarkov.dev\'s backup files; the main API was down)' : '';
     $('#dataInfo').textContent = `Prices saved ${new Date(at).toLocaleString()}${via}.${stale ? ` Could not refresh: ${problem || 'unknown error'}.` : ''} This page re-checks every ${CACHE_MINUTES} minutes.`;
     renderAll();
-    $('#analyze').disabled = !state.imageFile;
-    if (state.imageFile && $('#scanMsg').dataset.waiting) showMsg('');
+    updateAnalyze();
+    if (pendingImages().length && $('#scanMsg').dataset.waiting) showMsg('');
   } catch (e) {
     setStatus(`Could not load prices: ${esc(e.message)} <button class="linkbtn" id="retry">Retry</button>`, true);
     $('#retry')?.addEventListener('click', () => loadData(true));
-    $('#analyze').disabled = true;
-    if (state.imageFile) waitingMsg();
+    updateAnalyze();
+    if (pendingImages().length) waitingMsg();
   }
 }
 
@@ -147,6 +153,7 @@ document.querySelectorAll('.tab').forEach(btn => btn.addEventListener('click', (
 
 function renderAll() {
   renderScan();
+  renderInventory();
   renderPrices();
   renderQuests();
   mapsTab?.refresh();
@@ -163,39 +170,76 @@ try {
 // ---------- scan ----------
 const drop = $('#drop');
 $('#pick').addEventListener('click', e => { e.preventDefault(); $('#file').click(); });
-$('#file').addEventListener('change', e => e.target.files[0] && setImage(e.target.files[0]));
+$('#file').addEventListener('change', e => addImages([...e.target.files]));
 drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
 drop.addEventListener('drop', e => {
   e.preventDefault(); drop.classList.remove('over');
-  const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
-  if (f) setImage(f);
+  addImages([...e.dataTransfer.files]);
 });
 document.addEventListener('paste', e => {
-  const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
-  if (f) { setImage(f); document.querySelector('[data-tab=scan]').click(); }
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.some(f => f.type.startsWith('image/'))) { addImages(files); document.querySelector('[data-tab=scan]').click(); }
+});
+$('#addShots').addEventListener('click', () => $('#file').click());
+
+const MAX_SHOTS = 10; // the scan function allows 10 per minute per person
+const pendingImages = () => state.images.filter(i => !i.done);
+
+function addImages(files) {
+  const imgs = files.filter(f => /^image\/(png|jpeg|webp)$/.test(f.type));
+  if (!imgs.length) return;
+  const room = MAX_SHOTS - pendingImages().length;
+  for (const file of imgs.slice(0, Math.max(0, room))) {
+    state.images.push({ id: crypto.randomUUID?.() || String(Math.random()), file, url: URL.createObjectURL(file), done: false });
+  }
+  $('#file').value = '';
+  renderShots();
+  if (imgs.length > room) showMsg(`Only ${MAX_SHOTS} screenshots can wait to be read at once. Analyze these first, then add the rest.`, true);
+  else if (!state.data) waitingMsg();
+}
+
+function removeImage(id) {
+  const img = state.images.find(i => i.id === id);
+  if (img) URL.revokeObjectURL(img.url);
+  state.images = state.images.filter(i => i.id !== id);
+  renderShots();
+}
+
+function renderShots() {
+  const has = state.images.length > 0;
+  $('#dropInner').hidden = has;
+  $('#shots').hidden = !has;
+  $('#addShots').hidden = !has;
+  $('#clearScan').hidden = !has && !state.scanRows.length;
+  $('#shots').innerHTML = state.images.map((im, n) => `<figure class="shot${im.done ? ' done' : ''}" data-id="${esc(im.id)}">
+      <img src="${esc(im.url)}" alt="Screenshot ${n + 1}">
+      <figcaption>${im.done ? 'Read' : im.busy ? 'Reading…' : im.failed ? 'Failed' : `#${n + 1}`}</figcaption>
+      ${im.busy ? '' : '<button class="x" title="Remove" aria-label="Remove screenshot">×</button>'}
+    </figure>`).join('');
+  updateAnalyze();
+}
+$('#shots').addEventListener('click', e => {
+  if (!e.target.classList.contains('x')) return;
+  e.stopPropagation();
+  removeImage(e.target.closest('.shot').dataset.id);
 });
 
-function setImage(file) {
-  state.imageFile = file;
-  const img = $('#preview');
-  img.src = URL.createObjectURL(file);
-  img.hidden = false;
-  $('#dropInner').hidden = true;
-  $('#analyze').disabled = !state.data;
-  $('#clearScan').hidden = false;
-  if (!state.data) waitingMsg();
+let scanning = false;
+function updateAnalyze() {
+  const n = pendingImages().length;
+  const btn = $('#analyze');
+  btn.disabled = scanning || !n || !state.data;
+  btn.textContent = n > 1 ? `Analyze ${n} screenshots` : 'Analyze screenshot';
 }
 
 $('#clearScan').addEventListener('click', () => {
-  state.imageFile = null;
+  state.images.forEach(i => URL.revokeObjectURL(i.url));
+  state.images = [];
   state.scanRows = [];
-  $('#preview').hidden = true;
-  $('#dropInner').hidden = false;
-  $('#analyze').disabled = true;
-  $('#clearScan').hidden = true;
   $('#file').value = '';
   showMsg('');
+  renderShots();
   renderScan();
 });
 
@@ -251,21 +295,36 @@ async function postScan(image) {
 }
 
 $('#analyze').addEventListener('click', async () => {
-  if (!state.imageFile || !state.data) return;
-  const btn = $('#analyze');
-  btn.disabled = true;
-  showMsg('<span class="spinner"></span>Reading your screenshot… this takes 5 to 20 seconds.');
-  try {
-    const image = await shrink(state.imageFile);
-    const body = await postScan(image);
-    addScanned(body.items || []);
-    const unmatched = state.scanRows.filter(r => !r.item).length;
-    showMsg(`Found ${body.items.length} item labels.${unmatched ? ` ${unmatched} could not be matched: fix them below or remove them.` : ''} Check the counts; the AI can misread stacks.`);
-  } catch (e) {
-    showMsg(`Scan failed: ${esc(e.message)}`, true);
-  } finally {
-    btn.disabled = false;
+  const todo = pendingImages();
+  if (!todo.length || !state.data || scanning) return;
+  scanning = true;
+  updateAnalyze();
+  let found = 0;
+  const failed = [];
+  for (const [n, im] of todo.entries()) {
+    im.busy = true; im.failed = false;
+    renderShots();
+    showMsg(`<span class="spinner"></span>Reading screenshot ${todo.length > 1 ? `${n + 1} of ${todo.length}` : ''}… this takes 5 to 20 seconds${todo.length > 1 ? ' each' : ''}.`);
+    try {
+      const body = await postScan(await shrink(im.file));
+      addScanned(body.items || []);
+      found += (body.items || []).length;
+      im.done = true;
+    } catch (e) {
+      im.failed = true;
+      failed.push(`#${state.images.indexOf(im) + 1}: ${e.message}`);
+      if (/passcode/i.test(e.message)) { im.busy = false; break; }
+    }
+    im.busy = false;
+    renderShots();
   }
+  scanning = false;
+  renderShots();
+  const unmatched = state.scanRows.filter(r => !r.item).length;
+  const parts = [];
+  if (found || !failed.length) parts.push(`Found ${found} item labels.${unmatched ? ` ${unmatched} could not be matched: fix them below or remove them.` : ''} Check the counts; the AI can misread stacks.`);
+  if (failed.length) parts.push(`Could not read ${failed.length} screenshot${failed.length > 1 ? 's' : ''} (press Analyze to retry): ${esc(failed.join(' · '))}`);
+  showMsg(parts.join('<br>'), failed.length > 0);
 });
 
 function addScanned(list) {
@@ -301,6 +360,7 @@ const ORDER = { KEEP: 0, KEEP_SOME: 1, SELL_FLEA: 2, SELL_TRADER: 3, NO_VALUE: 4
 function renderScan() {
   const box = $('#results');
   const sum = $('#summary');
+  $('#toInv').hidden = !state.scanRows.some(r => r.item) || !state.data;
   if (!state.scanRows.length || !state.data) { box.innerHTML = ''; sum.hidden = true; return; }
   const rows = state.scanRows.map(r => ({ r, v: r.item ? verdictFor(r.item, r.count, { fir: r.fir }) : null }));
   rows.sort((a, b) => (a.v ? ORDER[a.v.verdict] ?? 5 : -1) - (b.v ? ORDER[b.v.verdict] ?? 5 : -1) || (b.v?.value || 0) - (a.v?.value || 0));
@@ -385,6 +445,239 @@ $('#results').addEventListener('click', e => {
   renderScan();
 });
 
+// ---------- inventory ----------
+// Saved in this browser, one inventory per game mode (PvP and PvE stashes are separate).
+const invKey = () => `tsa-inventory-${state.settings.gameMode}`;
+function loadInventory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(invKey()) || '{}');
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch { return {}; }
+}
+function saveInventory() {
+  try { localStorage.setItem(invKey(), JSON.stringify(state.inv)); } catch { /* storage blocked */ }
+}
+const stamp = id => { if (state.inv[id]) state.inv[id].t = Date.now(); };
+const snapshot = () => ({ inv: JSON.parse(JSON.stringify(state.inv)), stationLevels: { ...state.settings.stationLevels }, completedTasks: [...state.settings.completedTasks] });
+
+function changed() {
+  saveInventory();
+  renderInventory();
+  renderScan();
+}
+
+function addRowsToInventory(replace) {
+  const rows = state.scanRows.filter(r => r.item);
+  if (!rows.length) return;
+  if (replace && Object.keys(state.inv).length && !window.confirm('Replace everything in your inventory with these scanned items?')) return;
+  state.undo = { text: replace ? 'Inventory replaced.' : `Added ${rows.length} item${rows.length > 1 ? 's' : ''} to your inventory.`, before: snapshot() };
+  if (replace) state.inv = {};
+  for (const r of rows) { invAdd(state.inv, r.item.id, r.count, r.fir ? r.count : 0); stamp(r.item.id); }
+  changed();
+  showMsg(`${esc(state.undo.text)} <button class="linkbtn" id="goInv">Open inventory</button>`);
+  $('#goInv')?.addEventListener('click', () => document.querySelector('[data-tab=inventory]').click());
+}
+$('#invAddScan').addEventListener('click', () => addRowsToInventory(false));
+$('#invReplaceScan').addEventListener('click', () => addRowsToInventory(true));
+
+$('#invForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!state.data) return;
+  const name = $('#invItem').value.trim();
+  if (!name) return;
+  const it = state.byName.get(name.toLowerCase()) || state.match(name, name).item;
+  if (!it) { $('#invInfo').textContent = `No item called "${name}". Pick one from the list as you type.`; return; }
+  const n = Math.max(1, parseInt($('#invCount').value, 10) || 1);
+  invAdd(state.inv, it.id, n, $('#invFir').checked ? n : 0);
+  stamp(it.id);
+  $('#invItem').value = ''; $('#invCount').value = 1;
+  changed();
+});
+
+$('#invChips').innerHTML = CATEGORY_FILTERS.map(c => `<button class="chip${c.key === 'all' ? ' on' : ''}" data-key="${c.key}">${esc(c.label)}</button>`).join('');
+$('#invChips').addEventListener('click', e => {
+  const b = e.target.closest('.chip');
+  if (!b) return;
+  state.invFilter = b.dataset.key;
+  document.querySelectorAll('#invChips .chip').forEach(c => c.classList.toggle('on', c === b));
+  renderInventory();
+});
+let invTimer;
+$('#invSearch').addEventListener('input', () => { clearTimeout(invTimer); invTimer = setTimeout(renderInventory, 150); });
+['#invShow', '#invSort'].forEach(sel => $(sel).addEventListener('change', renderInventory));
+['#qpSearch', '#qpReadyOnly'].forEach(sel => $(sel).addEventListener(sel === '#qpSearch' ? 'input' : 'change', renderInventory));
+
+document.querySelector('#tab-inventory .seg').addEventListener('click', e => {
+  const b = e.target.closest('.segbtn');
+  if (!b) return;
+  state.invView = b.dataset.view;
+  document.querySelectorAll('#tab-inventory .segbtn').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('#tab-inventory .invview').forEach(v => { v.hidden = v.id !== `inv-${state.invView}`; });
+  renderInventory();
+});
+
+$('#invList').addEventListener('change', e => {
+  const row = e.target.closest('.invrow');
+  if (!row) return;
+  const id = row.dataset.id;
+  const cur = state.inv[id] || { n: 0, fir: 0 };
+  if (e.target.classList.contains('cnt')) invSet(state.inv, id, e.target.value, cur.fir);
+  if (e.target.classList.contains('firc')) invSet(state.inv, id, cur.n, e.target.value);
+  if (state.inv[id]) state.inv[id].t = cur.t;
+  changed();
+});
+$('#invList').addEventListener('click', e => {
+  if (!e.target.classList.contains('x')) return;
+  delete state.inv[e.target.closest('.invrow').dataset.id];
+  changed();
+});
+$('#invClear').addEventListener('click', () => {
+  if (!window.confirm('Remove every item from your inventory?')) return;
+  state.undo = { text: 'Inventory emptied.', before: snapshot() };
+  state.inv = {};
+  changed();
+});
+
+function undoBar() {
+  if (!state.undo) return '';
+  return `<div class="msg undo">${esc(state.undo.text)} <button class="linkbtn" data-undo>Undo</button></div>`;
+}
+document.querySelector('#tab-inventory').addEventListener('click', e => {
+  if (!e.target.matches('[data-undo]') || !state.undo) return;
+  const b = state.undo.before;
+  state.inv = b.inv;
+  state.settings.stationLevels = b.stationLevels;
+  state.settings.completedTasks = b.completedTasks;
+  state.undo = null;
+  saveSettings(); saveInventory();
+  if (state.data) renderStations();
+  recomputeNeeds(); renderAll();
+});
+
+// Mark a hideout level built / a quest handed in, and take the items out of the inventory.
+$('#buildList').addEventListener('click', e => {
+  const b = e.target.closest('[data-build]');
+  if (!b) return;
+  const plan = hideoutPlan(state.data, state.settings, state.inv).find(p => p.normalizedName === b.dataset.build);
+  if (!plan) return;
+  state.undo = { text: `${plan.station} level ${plan.level} marked built; its items were taken out of your inventory.`, before: snapshot() };
+  useForHideout(state.inv, plan);
+  state.settings.stationLevels[plan.normalizedName] = plan.level;
+  saveSettings(); saveInventory();
+  renderStations(); recomputeNeeds(); renderAll();
+});
+$('#qpList').addEventListener('click', e => {
+  const b = e.target.closest('[data-handin]');
+  if (!b) return;
+  const plan = questPlan(state.data, state.settings, state.inv).find(p => p.id === b.dataset.handin);
+  if (!plan) return;
+  state.undo = { text: `"${plan.name}" marked done; its items were taken out of your inventory.`, before: snapshot() };
+  useForQuest(state.inv, plan);
+  state.settings.completedTasks = [...new Set([...state.settings.completedTasks, plan.id])];
+  saveSettings(); saveInventory();
+  recomputeNeeds(); renderAll();
+});
+
+const itemIcon = id => {
+  const it = state.byId.get(id);
+  return it ? `<img class="ico sm" src="${esc(it.iconLink)}" alt="" loading="lazy">` : '';
+};
+const itemName = id => state.byId.get(id)?.name || 'Unknown item';
+const need = (have, n) => `<b class="${have >= n ? 'ok' : 'short'}">${Math.min(have, 9999)}/${n}</b>`;
+
+function renderInventory() {
+  const ids = Object.keys(state.inv).filter(id => state.byId.has(id));
+  const total = ids.reduce((s, id) => s + state.inv[id].n, 0);
+  $('#invTabCount').textContent = ids.length ? ids.length : '';
+  if (!state.data) return;
+  const s = state.settings;
+
+  // My items
+  const f = CATEGORY_FILTERS.find(c => c.key === state.invFilter);
+  const q = $('#invSearch').value.trim().toLowerCase();
+  const show = $('#invShow').value;
+  const sort = $('#invSort').value;
+  let rows = ids.map(id => {
+    const item = state.byId.get(id), e = state.inv[id];
+    const v = verdictFor(item, e.n, { fir: e.fir > 0 });
+    return { id, item, e, v, worth: isCurrency(item) ? 0 : e.n * v.price.best };
+  });
+  const worthAll = rows.reduce((t, r) => t + r.worth, 0);
+  if (f?.types) rows = rows.filter(r => (r.item.types || []).some(t => f.types.includes(t)));
+  if (q) rows = rows.filter(r => r.item.name.toLowerCase().includes(q) || (r.item.shortName || '').toLowerCase().includes(q));
+  if (show === 'needed') rows = rows.filter(r => state.needs.has(r.id));
+  if (show === 'sell') rows = rows.filter(r => r.v.sell > 0);
+  if (show === 'fir') rows = rows.filter(r => r.e.fir > 0);
+  const by = { value: (a, b) => b.worth - a.worth, count: (a, b) => b.e.n - a.e.n, name: (a, b) => a.item.name.localeCompare(b.item.name), recent: (a, b) => (b.e.t || 0) - (a.e.t || 0) }[sort];
+  rows.sort(by);
+  $('#invClear').hidden = !ids.length;
+  $('#invInfo').textContent = ids.length
+    ? `${fmt(ids.length)} different items (${fmt(total)} in all), worth about ${rub(worthAll)}. Showing ${fmt(rows.length)}. Saved in this browser for ${s.gameMode === 'pve' ? 'PvE' : 'PvP'}.`
+    : 'Your inventory is empty. Scan screenshots on the Scan stash tab and press "Add these to my inventory", or add items here by name.';
+  $('#invList').innerHTML = (state.invView === 'items' ? undoBar() : '') + rows.map(({ id, item, e, v, worth }) => `<div class="invrow" data-id="${esc(id)}">
+      <img class="ico sm" src="${esc(item.iconLink)}" alt="" loading="lazy">
+      <div class="iname"><span>${esc(item.name)}</span><small>${esc(item.shortName)}${v.needs.length ? ` · ${esc(v.reasons[0] || '')}` : ''}</small></div>
+      <label class="check">Qty <input type="number" class="cnt" min="0" value="${e.n}"></label>
+      <label class="check" title="How many are Found in Raid">FIR <input type="number" class="firc" min="0" max="${e.n}" value="${e.fir}"></label>
+      <span class="badge b-${v.verdict}">${esc(v.label)}</span>
+      <span class="val">${worth ? rub(worth) : ''}</span>
+      <button class="x" title="Remove" aria-label="Remove ${esc(item.name)}">×</button>
+    </div>`).join('');
+
+  // What I can build
+  const plans = hideoutPlan(state.data, s, state.inv);
+  const readyB = plans.filter(p => p.ready).length;
+  $('#buildCount').textContent = readyB || '';
+  $('#buildInfo').textContent = s.ignoreHideout
+    ? 'Your profile says your hideout is done. Untick that in My profile to plan upgrades.'
+    : `The next level of each hideout area, checked against your inventory. ${readyB} ready to build. Each upgrade is checked on its own, so two may be counting the same items. Set the levels you've already built in My profile (or press "Mark as built" here). Trader loyalty and skill needs are not checked: confirm those in game.`;
+  $('#buildList').innerHTML = s.ignoreHideout ? '' : (state.invView === 'build' ? undoBar() : '') + plans.map(p => {
+    const missing = p.items.length - p.itemsMet;
+    const status = p.ready ? '<span class="badge b-SELL_FLEA">Ready to build</span>'
+      : !p.stationsMet ? '<span class="badge b-NO_VALUE">Build other areas first</span>'
+        : `<span class="badge b-KEEP">Missing ${missing} item${missing > 1 ? 's' : ''}</span>`;
+    const reqs = [
+      ...p.stations.map(r => `<span class="tag ${r.met ? 'met' : 'unmet'}">${r.met ? '✓' : '✗'} ${esc(r.name)} ${r.level}</span>`),
+      ...p.traders.map(t => `<span class="tag">${esc(t)}</span>`),
+      ...p.skills.map(t => `<span class="tag">${esc(t)}</span>`),
+      p.money ? `<span class="tag">${rub(p.money)}</span>` : '',
+    ].join('');
+    return `<div class="plan${p.ready ? ' ready' : ''}">
+      <header><h3>${esc(p.station)} <small>level ${p.level}</small></h3>${status}
+        <button class="btn ${p.ready ? 'primary' : 'ghost'} sm" data-build="${esc(p.normalizedName)}">Mark as built</button></header>
+      <div class="bar"><i style="width:${Math.round(p.progress * 100)}%"></i></div>
+      <div class="qitems">${p.items.map(i => `<div class="qitem">${itemIcon(i.id)}<span>${esc(itemName(i.id))}</span>${need(i.have, i.need)}${i.fir ? '<span class="tag fir">FIR</span>' : ''}</div>`).join('') || '<span class="hint">No items needed.</span>'}</div>
+      ${reqs ? `<div class="reqs">${reqs}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  // Quests I can hand in
+  const qq = $('#qpSearch').value.trim().toLowerCase();
+  let qplans = questPlan(state.data, s, state.inv);
+  const readyQ = qplans.filter(p => p.ready).length;
+  $('#questReadyCount').textContent = readyQ || '';
+  if ($('#qpReadyOnly').checked) qplans = qplans.filter(p => p.ready);
+  if (qq) qplans = qplans.filter(p => p.name.toLowerCase().includes(qq) || p.parts.some(x => x.ids.some(id => itemName(id).toLowerCase().includes(qq))));
+  $('#qpInfo').textContent = `Open quests you hold at least one hand-in item for. ${readyQ} you can fully hand in now. Each quest is checked on its own, so two quests may be counting the same items. "Hand in" marks the quest done and takes the items out of your inventory. Only item hand-ins are checked, not the quest's other steps.`;
+  $('#qpList').innerHTML = (state.invView === 'quests' ? undoBar() : '') + qplans.map(p => {
+    const missing = p.parts.length - p.met;
+    const status = p.ready ? '<span class="badge b-SELL_FLEA">Ready to hand in</span>' : `<span class="badge b-KEEP">Missing ${missing} item${missing > 1 ? 's' : ''}</span>`;
+    return `<div class="plan${p.ready ? ' ready' : ''}">
+      <header><h3>${p.wikiLink ? `<a href="${esc(p.wikiLink)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}</h3>
+        <span class="tag">${esc(p.trader || '')}</span>
+        ${p.minPlayerLevel ? `<span class="tag ${p.levelOk ? '' : 'unmet'}">Lv ${p.minPlayerLevel}</span>` : ''}
+        ${p.kappa ? '<span class="tag kappa">Kappa</span>' : ''}
+        ${status}
+        <button class="btn ${p.ready ? 'primary' : 'ghost'} sm" data-handin="${esc(p.id)}">Hand in</button></header>
+      <div class="bar"><i style="width:${Math.round(p.progress * 100)}%"></i></div>
+      <div class="qitems">${p.parts.map(x => {
+        const name = x.ids.length > 1 ? `${itemName(x.show)} (or ${x.ids.length - 1} other${x.ids.length > 2 ? 's' : ''})` : itemName(x.show);
+        return `<div class="qitem">${itemIcon(x.show)}<span>${esc(name)}</span>${need(x.have, x.need)}${x.fir ? '<span class="tag fir">FIR</span>' : ''}${x.plant ? '<span class="tag">plant</span>' : ''}</div>`;
+      }).join('')}</div>
+    </div>`;
+  }).join('') || (state.invView === 'quests' ? '<p class="hint">Nothing yet. Add items to your inventory to see which quests they cover.</p>' : '');
+}
+
 // ---------- price list ----------
 $('#priceChips').innerHTML = CATEGORY_FILTERS.map(c => `<button class="chip${c.key === 'all' ? ' on' : ''}" data-key="${c.key}">${esc(c.label)}</button>`).join('');
 $('#priceChips').addEventListener('click', e => {
@@ -392,7 +685,7 @@ $('#priceChips').addEventListener('click', e => {
   if (!b) return;
   state.priceFilter = b.dataset.key;
   state.priceShown = PAGE;
-  document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b));
+  document.querySelectorAll('#priceChips .chip').forEach(c => c.classList.toggle('on', c === b));
   renderPrices();
 });
 let searchTimer;

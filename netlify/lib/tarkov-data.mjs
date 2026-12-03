@@ -23,7 +23,13 @@ export const QUERY = `query StashAdvisor($gm: GameMode) {
   }
   hideoutStations(gameMode: $gm) {
     id name normalizedName
-    levels { level itemRequirements { count quantity attributes { name value } item { id category { name parent { name } } } } }
+    levels {
+      level
+      itemRequirements { count quantity attributes { name value } item { id category { name parent { name } } } }
+      stationLevelRequirements { station { normalizedName name } level }
+      traderRequirements { trader { name } requirementType value }
+      skillRequirements { name level }
+    }
   }
   fleaMarket(gameMode: $gm) { enabled minPlayerLevel sellOfferFeeRate sellRequirementFeeRate }
 }`;
@@ -114,6 +120,13 @@ export function convertBackup({ items, itemsEn, tasks, tasksEn, hideout, hideout
     }),
   }));
 
+  const stationRef = id => {
+    const st = hideout.data[id] || Object.values(hideout.data).find(x => x.id === id);
+    return st ? { normalizedName: st.normalizedName, name: tHide(st.name) } : null;
+  };
+  // Backup skill ids look like "HideoutManagement"; make them read like the API's names.
+  const skillName = n => String(n || '').replace(/([a-z])([A-Z])/g, '$1 $2');
+
   const outStations = Object.values(hideout.data).map(s => ({
     id: s.id,
     name: tHide(s.name),
@@ -129,6 +142,15 @@ export function convertBackup({ items, itemsEn, tasks, tasksEn, hideout, hideout
           item: { id, category: category(itemTable[id]?.categories?.[0]) },
         };
       }),
+      stationLevelRequirements: (l.stationLevelRequirements || [])
+        .map(r => ({ station: stationRef(r.station), level: r.level }))
+        .filter(r => r.station),
+      traderRequirements: (l.traderRequirements || []).map(r => ({
+        trader: { name: tTrader(traderTable[r.trader]?.name ?? '') },
+        requirementType: r.requirementType || 'level',
+        value: r.value ?? r.level ?? 0,
+      })),
+      skillRequirements: (l.skillRequirements || []).map(r => ({ name: skillName(r.name || r.skill), level: r.level })),
     })),
   }));
 

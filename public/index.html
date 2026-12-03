@@ -24,6 +24,7 @@
 
   <nav class="tabs" role="tablist">
     <button role="tab" class="tab active" data-tab="scan" aria-selected="true">Scan stash</button>
+    <button role="tab" class="tab" data-tab="inventory" aria-selected="false">Inventory <span class="count" id="invTabCount"></span></button>
     <button role="tab" class="tab" data-tab="prices" aria-selected="false">Price list</button>
     <button role="tab" class="tab" data-tab="quests" aria-selected="false">Quest items</button>
     <button role="tab" class="tab" data-tab="maps" aria-selected="false">Maps</button>
@@ -34,16 +35,17 @@
     <!-- SCAN -->
     <section class="panel active" id="tab-scan">
       <div class="drop" id="drop" tabindex="0">
-        <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         <div class="drop-inner" id="dropInner">
-          <strong>Drop a stash screenshot here</strong>
-          <span>or <button class="linkbtn" id="pick">choose a file</button>, or press <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste</span>
-          <small>Tip: open containers first and keep item labels readable. One stash page per screenshot works best.</small>
+          <strong>Drop stash screenshots here</strong>
+          <span>or <button class="linkbtn" id="pick">choose files</button>, or press <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste</span>
+          <small>Add up to 10 at once: one per stash page or container. Keep item labels readable.</small>
         </div>
-        <img id="preview" alt="Screenshot preview" hidden>
+        <div class="shots" id="shots" hidden></div>
       </div>
       <div class="row gap">
         <button class="btn primary" id="analyze" disabled>Analyze screenshot</button>
+        <button class="btn ghost" id="addShots" hidden>Add more</button>
         <button class="btn ghost" id="clearScan" hidden>Clear</button>
         <form class="manual" id="manualForm" autocomplete="off">
           <input list="itemNames" id="manualItem" placeholder="Add an item by name…" aria-label="Add item manually">
@@ -53,7 +55,63 @@
       </div>
       <div id="scanMsg" class="msg" hidden></div>
       <div id="summary" class="summary" hidden></div>
+      <div class="row gap toinv" id="toInv" hidden>
+        <button class="btn primary" id="invAddScan">Add these to my inventory</button>
+        <button class="btn" id="invReplaceScan">Replace my inventory with these</button>
+        <span class="hint">Use "replace" after scanning your whole stash.</span>
+      </div>
       <div id="results" class="results"></div>
+    </section>
+
+    <!-- INVENTORY -->
+    <section class="panel" id="tab-inventory">
+      <div class="seg" role="tablist" aria-label="Inventory view">
+        <button class="segbtn on" data-view="items">My items</button>
+        <button class="segbtn" data-view="build">What I can build <span class="count" id="buildCount"></span></button>
+        <button class="segbtn" data-view="quests">Quests I can hand in <span class="count" id="questReadyCount"></span></button>
+      </div>
+
+      <div class="invview" id="inv-items">
+        <form class="manual inv-add" id="invForm" autocomplete="off">
+          <input list="itemNames" id="invItem" placeholder="Add an item by name…" aria-label="Item to add">
+          <input type="number" id="invCount" min="1" value="1" aria-label="Count">
+          <label class="check"><input type="checkbox" id="invFir"> Found in raid</label>
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <div class="controls">
+          <input type="search" id="invSearch" placeholder="Search my items…" aria-label="Search my items">
+          <select id="invShow" aria-label="Show">
+            <option value="all">All items</option>
+            <option value="needed">Needed for quests / hideout</option>
+            <option value="sell">Safe to sell</option>
+            <option value="fir">Found in raid only</option>
+          </select>
+          <select id="invSort" aria-label="Sort by">
+            <option value="value">Highest total value</option>
+            <option value="count">Most copies</option>
+            <option value="name">Name A to Z</option>
+            <option value="recent">Recently added</option>
+          </select>
+        </div>
+        <div class="chips" id="invChips"></div>
+        <p class="hint" id="invInfo"></p>
+        <div id="invList" class="inv-list"></div>
+        <div class="row gap"><button class="btn ghost" id="invClear" hidden>Empty my inventory</button></div>
+      </div>
+
+      <div class="invview" id="inv-build" hidden>
+        <p class="hint" id="buildInfo"></p>
+        <div id="buildList" class="plan-list"></div>
+      </div>
+
+      <div class="invview" id="inv-quests" hidden>
+        <div class="controls">
+          <input type="search" id="qpSearch" placeholder="Search quests…" aria-label="Search quests">
+          <label class="check"><input type="checkbox" id="qpReadyOnly"> Only ones I can hand in now</label>
+        </div>
+        <p class="hint" id="qpInfo"></p>
+        <div id="qpList" class="plan-list"></div>
+      </div>
     </section>
 
     <!-- PRICES -->

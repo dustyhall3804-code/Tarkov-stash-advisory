@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { data as base } from './mock-data.mjs';
-import { DEFAULT_SETTINGS, groupQuests, progressGroup, invAdd, invSet, invTake, haveFor, hideoutPlan, questPlan, useForHideout, useForQuest } from '../public/logic.js';
+import { DEFAULT_SETTINGS, rowCount, mergeShots, pendingForInventory, groupQuests, progressGroup, invAdd, invSet, invTake, haveFor, hideoutPlan, questPlan, useForHideout, useForQuest } from '../public/logic.js';
 
 const S = (o = {}) => ({ ...DEFAULT_SETTINGS, stationLevels: {}, completedTasks: [], ...o });
 // Add a second station so station-level requirements can be checked.
@@ -123,6 +123,26 @@ t('groups: by progress, trader, map and level', () => {
   assert.deepEqual(by('level'), ['Level 1 to 10:t1,t3', 'Level 11 to 20:t2']);
   assert.equal(groupQuests(plans, 'none').length, 1);
   assert.equal(progressGroup(plans.find(p => p.id === 't2')), 'almost');
+});
+
+t('scan rows: counts from several screenshots add up, or count once when they overlap', () => {
+  const row = { shots: mergeShots({ a: 1 }, { b: 1 }) };
+  assert.equal(rowCount(row, false), 2);
+  assert.equal(rowCount(row, true), 1);
+  const stacks = { shots: { a: 30, b: 60, manual: 5 } };
+  assert.equal(rowCount(stacks, false), 95);
+  assert.equal(rowCount(stacks, true), 65, 'overlap: biggest screenshot plus typed-in');
+  assert.equal(rowCount({ shots: { a: 3 }, manual: 1 }, false), 1, 'a typed count wins');
+});
+t('scan rows: adding to the inventory twice only adds the difference', () => {
+  const row = { count: 3, added: 0 };
+  assert.equal(pendingForInventory(row), 3);
+  row.added = 3;
+  assert.equal(pendingForInventory(row), 0);
+  row.count = 5;
+  assert.equal(pendingForInventory(row), 2);
+  row.count = 1;
+  assert.equal(pendingForInventory(row), -2, 'lowering the count takes items back out');
 });
 
 console.log(`\ninventory: ${passed} tests passed`);

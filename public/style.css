@@ -268,6 +268,20 @@ details.group[open] > summary { margin-bottom: 6px; }
 .qitem > span { min-width: 0; overflow-wrap: anywhere; }
 .controls select, .controls input { max-width: 100%; min-width: 0; }
 
+.res .read .warn { color: var(--amber); }
+.overlap { font-size: 14px; }
+
+.results { grid-template-columns: minmax(0, 1fr); }
+.res { grid-template-columns: 64px minmax(0, 1fr) auto; }
+.res > div { min-width: 0; }
+.res .read { overflow-wrap: anywhere; }
+.res .ctl input[list] { max-width: 100%; }
+@media (max-width: 520px) {
+  .res { grid-template-columns: 40px minmax(0, 1fr); }
+  .res > .ico { width: 40px; height: 40px; }
+  .res .right { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; }
+}
+
 /* ---------- Maps ---------- */
 .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
 .viewer {

@@ -82,4 +82,28 @@ t('Matcher: full-name guess wins', () => assert.equal(match('xx', 'Graphics card
 t('Matcher: OCR typo still matches', () => assert.equal(match('Tushonca').item.id, 'tush'));
 t('Matcher: junk is rejected', () => assert.equal(match('qqzz').item, null));
 
+// Dog tags: many versions share one name, and tiles show a player nickname, not a short name.
+const tagItems = [
+  ...data.items,
+  { id: 'tag-bear-eod', name: 'Dogtag BEAR', shortName: 'BEAR', types: ['barter'] },
+  { id: '59f32bb586f774757e1e8442', name: 'Dogtag BEAR', shortName: 'BEAR', types: ['barter'] },
+  { id: '59f32c3b86f77472a31742f0', name: 'Dogtag USEC', shortName: 'USEC', types: ['barter'] },
+  { id: 'customdogtags12345678910', name: 'Dogtag', shortName: 'Dogtag', types: ['preset'] },
+];
+const tagMatch = buildMatcher(tagItems);
+t('Dog tags: faction picks the standard BEAR / USEC item', () => {
+  assert.equal(tagMatch('Dogtag BEAR', 'Dogtag BEAR').item.id, '59f32bb586f774757e1e8442');
+  assert.equal(tagMatch('Dogtag USEC', '').item.id, '59f32c3b86f77472a31742f0');
+  assert.equal(tagMatch('usec dog tag', '').item.id, '59f32c3b86f77472a31742f0');
+});
+t('Dog tags: a nickname label still matches when the guess says dog tag', () => {
+  assert.equal(tagMatch('Killa_Hunter99', 'Dogtag BEAR').item.id, '59f32bb586f774757e1e8442');
+});
+t('Dog tags: unknown faction falls back to the plain Dogtag item', () => {
+  assert.equal(tagMatch('Dogtag', '').item.id, 'customdogtags12345678910');
+});
+t('Dog tags: "Bear" as part of another name is not a dog tag', () => {
+  assert.notEqual(tagMatch('Bolts', 'Bolts').how, 'dog tag');
+});
+
 console.log(`\n${passed} tests passed`);

@@ -1,6 +1,6 @@
 import {
   CATEGORY_FILTERS, DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, priceInfo, slots, isCurrency, totalNeeded,
-  invAdd, invSet, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
+  dogtagItems, rowCount, mergeShots, pendingForInventory, invAdd, invSet, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
 } from './logic.js';
 import { initMaps } from './maps.js';
 
@@ -105,6 +105,10 @@ async function loadData(force = false) {
     state.loadedAt = at;
     state.byId = new Map(d.items.map(i => [i.id, i]));
     state.byName = new Map(d.items.map(i => [i.name.toLowerCase(), i]));
+    // Many dog tag versions share a name; typing "Dogtag BEAR" should give the standard one.
+    const tags = dogtagItems(d.items);
+    if (tags.bear) state.byName.set('dogtag bear', tags.bear);
+    if (tags.usec) state.byName.set('dogtag usec', tags.usec);
     state.match = buildMatcher(d.items);
     recomputeNeeds();
     fillDatalist();
@@ -143,9 +147,10 @@ function recomputeNeeds() {
 }
 
 function fillDatalist() {
-  const names = state.data.items
+  const names = [...new Set(state.data.items
     .filter(i => !(i.types || []).includes('preset'))
-    .map(i => `<option value="${esc(i.name)}">`).join('');
+    .map(i => i.name))]
+    .map(n => `<option value="${esc(n)}">`).join('');
   $('#itemNames').innerHTML = names;
 }
 
@@ -313,7 +318,7 @@ $('#analyze').addEventListener('click', async () => {
     showMsg(`<span class="spinner"></span>Reading screenshot ${todo.length > 1 ? `${n + 1} of ${todo.length}` : ''}… this takes 5 to 20 seconds${todo.length > 1 ? ' each' : ''}.`);
     try {
       const body = await postScan(await shrink(im.file));
-      addScanned(body.items || []);
+      addScanned(body.items || [], im.id);
       found += (body.items || []).length;
       im.done = true;
     } catch (e) {
@@ -326,6 +331,7 @@ $('#analyze').addEventListener('click', async () => {
   }
   scanning = false;
   renderShots();
+  renderScan();
   const unmatched = state.scanRows.filter(r => !r.item).length;
   const parts = [];
   if (found || !failed.length) parts.push(`Found ${found} item labels.${unmatched ? ` ${unmatched} could not be matched: fix them below or remove them.` : ''} Check the counts; the AI can misread stacks.`);
@@ -333,18 +339,47 @@ $('#analyze').addEventListener('click', async () => {
   showMsg(parts.join('<br>'), failed.length > 0);
 });
 
-function addScanned(list) {
+function addScanned(list, shotId) {
   for (const x of list) {
     const m = state.match(x.label, x.guess);
-    addRow({ label: x.label, guess: x.guess, count: x.count, fir: x.fir, item: m.item, score: m.score, how: m.how });
+    addRow({ label: x.label, guess: x.guess, shots: { [shotId]: x.count }, fir: x.fir, item: m.item, score: m.score, how: m.how });
   }
   renderScan();
 }
 
+// Same item seen again (another screenshot, or typed in): one row, with a count per screenshot.
 function addRow(row) {
   const same = row.item && state.scanRows.find(r => r.item?.id === row.item.id);
-  if (same) { same.count += row.count; same.fir = same.fir || row.fir; return; }
-  state.scanRows.push({ id: crypto.randomUUID?.() || String(Math.random()), ...row });
+  if (same) {
+    same.shots = mergeShots(same.shots, row.shots);
+    same.fir = same.fir || row.fir;
+    same.manual = null;
+  } else {
+    state.scanRows.push({ id: crypto.randomUUID?.() || String(Math.random()), manual: null, added: 0, ...row });
+  }
+  syncCounts();
+}
+
+let overlap = false;
+try { overlap = localStorage.getItem('tsa-overlap') === '1'; } catch { /* storage blocked */ }
+$('#overlap').checked = overlap;
+$('#overlap').addEventListener('change', e => {
+  overlap = e.target.checked;
+  try { localStorage.setItem('tsa-overlap', overlap ? '1' : '0'); } catch { /* storage blocked */ }
+  syncCounts();
+  renderScan();
+});
+function syncCounts() {
+  for (const r of state.scanRows) r.count = rowCount(r, overlap);
+}
+// "#2 ×1, #3 ×1": which screenshots a row came from, when it came from more than one.
+function shotBreakdown(r) {
+  const keys = Object.keys(r.shots || {}).filter(k => k !== 'manual');
+  if (keys.length < 2) return '';
+  const parts = keys.map(k => { const i = state.images.findIndex(im => im.id === k); return `#${i < 0 ? '?' : i + 1} ×${r.shots[k]}`; });
+  return overlap
+    ? ` · in ${keys.length} screenshots (${parts.join(', ')}), counted once`
+    : ` · <span class="warn">in ${keys.length} screenshots (${parts.join(', ')}), added together. Same tiles? Tick "My screenshots overlap".</span>`;
 }
 
 $('#manualForm').addEventListener('submit', e => {
@@ -355,7 +390,7 @@ $('#manualForm').addEventListener('submit', e => {
   if (!name) return;
   const exact = state.byName.get(name.toLowerCase());
   const m = exact ? { item: exact, score: 1, how: 'manual' } : state.match(name, name);
-  addRow({ label: name, guess: '', count, fir: false, item: m.item, score: m.score, how: m.item ? 'manual' : 'none' });
+  addRow({ label: name, guess: '', shots: { manual: count }, fir: false, item: m.item, score: m.score, how: m.item ? 'manual' : 'none' });
   $('#manualItem').value = '';
   $('#manualCount').value = 1;
   renderScan();
@@ -367,6 +402,11 @@ function renderScan() {
   const box = $('#results');
   const sum = $('#summary');
   $('#toInv').hidden = !state.scanRows.some(r => r.item) || !state.data;
+  const pending = state.scanRows.filter(r => r.item && pendingForInventory(r) !== 0).length;
+  const anyAdded = state.scanRows.some(r => r.added);
+  $('#invAddScan').disabled = !pending;
+  $('#invAddScan').textContent = !pending ? 'All added to my inventory' : anyAdded ? `Add the ${pending} new or changed item${pending > 1 ? 's' : ''}` : 'Add these to my inventory';
+  $('#overlapBox').hidden = state.images.filter(i => i.done).length < 2 && !overlap;
   if (!state.scanRows.length || !state.data) { box.innerHTML = ''; sum.hidden = true; return; }
   const rows = state.scanRows.map(r => ({ r, v: r.item ? verdictFor(r.item, r.count, { fir: r.fir }) : null }));
   rows.sort((a, b) => (a.v ? ORDER[a.v.verdict] ?? 5 : -1) - (b.v ? ORDER[b.v.verdict] ?? 5 : -1) || (b.v?.value || 0) - (a.v?.value || 0));
@@ -407,7 +447,7 @@ function renderScan() {
       <img class="ico" src="${esc(it.iconLink)}" alt="" loading="lazy">
       <div>
         <h3>${esc(it.name)}</h3>
-        <div class="read">Read as "${esc(r.label)}"${r.fir ? ' · FIR' : ''}${lowConf} · ${slots(it)} slot${slots(it) > 1 ? 's' : ''} · ${priceLine}</div>
+        <div class="read">Read as "${esc(r.label)}"${r.fir ? ' · FIR' : ''}${lowConf} · ${slots(it)} slot${slots(it) > 1 ? 's' : ''} · ${priceLine}${r.added ? ` · <span class="up">${r.added === r.count ? 'in your inventory' : `${r.added} in your inventory`}</span>` : ''}${shotBreakdown(r)}</div>
         <ul>${v.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
         <div class="ctl">
           <label class="check">Qty <input type="number" class="cnt" min="1" value="${r.count}"></label>
@@ -428,16 +468,21 @@ $('#results').addEventListener('change', e => {
   if (!card) return;
   const row = state.scanRows.find(r => r.id === card.dataset.id);
   if (!row) return;
-  if (e.target.classList.contains('cnt')) row.count = Math.max(1, parseInt(e.target.value, 10) || 1);
+  if (e.target.classList.contains('cnt')) { row.manual = Math.max(1, parseInt(e.target.value, 10) || 1); syncCounts(); }
   if (e.target.classList.contains('fix')) {
     const it = state.byName.get(e.target.value.trim().toLowerCase());
     if (!it) return;
     // If that item is already in the list, fold this row into it instead of showing it twice.
     const other = state.scanRows.find(r => r !== row && r.item?.id === it.id);
     if (other) {
-      other.count += row.count;
+      const typed = other.manual != null || row.manual != null;
+      const total = other.count + row.count;
+      other.shots = mergeShots(other.shots, row.shots);
+      other.manual = typed ? total : null;
+      other.added = (other.added || 0) + (row.added || 0);
       other.fir = other.fir || row.fir;
       state.scanRows = state.scanRows.filter(r => r !== row);
+      syncCounts();
     } else {
       row.item = it; row.score = 1; row.how = 'manual';
     }
@@ -464,7 +509,7 @@ function questCard(p, { doneBox }) {
   const items = p.parts.map(x => {
     const others = x.ids.length - 1;
     const name = esc(itemName(x.show)) + (others ? ` <small>or ${others} other${others > 1 ? 's' : ''}</small>` : '');
-    return `<div class="qitem">${itemIcon(x.show)}<span>${name}</span>${need(x.have, x.need)}${x.fir ? '<span class="tag fir" title="Must be Found in Raid">FIR</span>' : ''}${x.plant ? '<span class="tag" title="Placed on the map, not handed to the trader">plant</span>' : ''}</div>`;
+    return `<div class="qitem">${itemIcon(x.show)}<span>${name}</span>${need(x.have, x.need)}${x.fir ? '<span class="tag fir" title="Must be Found in Raid">FIR</span>' : ''}${x.plant ? '<span class="tag" title="Placed on the map, not handed to the trader">plant</span>' : ''}${x.dogTagLevel ? `<span class="tag" title="Dog tags must be from players of this level or higher">tag Lv ${x.dogTagLevel}+</span>` : ''}</div>`;
   }).join('');
   return `<div class="plan${p.ready && !p.done ? ' ready' : ''}${p.done ? ' done' : ''}">
     <header>
@@ -563,9 +608,17 @@ function addRowsToInventory(replace) {
   const rows = state.scanRows.filter(r => r.item);
   if (!rows.length) return;
   if (replace && Object.keys(state.inv).length && !window.confirm('Replace everything in your inventory with these scanned items?')) return;
-  state.undo = { text: replace ? 'Inventory replaced.' : `Added ${rows.length} item${rows.length > 1 ? 's' : ''} to your inventory.`, before: snapshot() };
+  // Only add what changed since the last time, so nothing is counted twice.
+  const todo = replace ? rows : rows.filter(r => pendingForInventory(r) !== 0);
+  if (!todo.length) { toast('These items are already in your inventory.'); return; }
+  state.undo = { text: replace ? 'Inventory replaced.' : `Added ${todo.length} item${todo.length > 1 ? 's' : ''} to your inventory.`, before: snapshot(), rows: rows.map(r => [r, r.added]) };
   if (replace) state.inv = {};
-  for (const r of rows) { invAdd(state.inv, r.item.id, r.count, r.fir ? r.count : 0); stamp(r.item.id); }
+  for (const r of todo) {
+    const n = replace ? r.count : pendingForInventory(r);
+    invAdd(state.inv, r.item.id, n, r.fir ? n : 0);
+    stamp(r.item.id);
+    r.added = r.count;
+  }
   changed();
   toast(state.undo.text, true);
   showMsg(`${esc(state.undo.text)} <button class="linkbtn" id="goInv">Open inventory</button>`);
@@ -640,6 +693,7 @@ document.addEventListener('click', e => {
   state.inv = b.inv;
   state.settings.stationLevels = b.stationLevels;
   state.settings.completedTasks = b.completedTasks;
+  for (const [r, added] of state.undo.rows || []) r.added = added;
   state.undo = null;
   $('#toast').hidden = true;
   saveSettings(); saveInventory();

@@ -215,7 +215,27 @@ export function similarity(a, b) {
   return (2 * inter) / (a.length - 1 + b.length - 1);
 }
 
+// Dog tags come in many versions (game editions, prestige) that all share the names "Dogtag BEAR" /
+// "Dogtag USEC". Pick one standard item for each so scans, manual adds and quests line up.
+const DOGTAG_IDS = { bear: '59f32bb586f774757e1e8442', usec: '59f32c3b86f77472a31742f0' };
+const DOGTAG_RE = /dog\s*-?\s*tag/i;
+export function dogtagItems(items) {
+  const byId = new Map(items.map(i => [i.id, i]));
+  const named = n => items.find(i => i.name === n);
+  const bear = byId.get(DOGTAG_IDS.bear) || named('Dogtag BEAR') || null;
+  const usec = byId.get(DOGTAG_IDS.usec) || named('Dogtag USEC') || null;
+  return { bear, usec, any: named('Dogtag') || bear || usec };
+}
+export function matchDogtag(tags, label, guess) {
+  const text = `${label || ''} ${guess || ''}`;
+  if (!DOGTAG_RE.test(text)) return null;
+  const t = text.toLowerCase();
+  const item = /\bbear\b/.test(t) ? tags.bear : /\busec\b/.test(t) ? tags.usec : tags.any;
+  return item ? { item, score: 1, how: 'dog tag' } : null;
+}
+
 export function buildMatcher(items) {
+  const tags = dogtagItems(items);
   const byShort = new Map();
   const byName = new Map();
   for (const it of items) {
@@ -226,6 +246,8 @@ export function buildMatcher(items) {
   const prefer = list => list.slice().sort((a, b) => ((a.types || []).includes('preset') - (b.types || []).includes('preset')))[0];
 
   return function match(label, guess) {
+    const tag = matchDogtag(tags, label, guess);
+    if (tag) return tag;
     const s = norm(label), g = norm(guess);
     if (g && byName.has(g)) return { item: byName.get(g), score: 1, how: 'name' };
     if (s && byShort.has(s)) return { item: prefer(byShort.get(s)), score: 1, how: 'short name' };
@@ -340,7 +362,7 @@ export function questPlan(data, settings, inv, { all = false, includeDone = fals
       const have = ids.reduce((s, id) => s + haveFor(inv, id, fir), 0);
       // For "any of these" hand-ins, show the one you hold most of.
       const show = ids.reduce((b, id) => (haveFor(inv, id, fir) > haveFor(inv, b, fir) ? id : b), ids[0]);
-      return { ids, show, need: o.count || 1, fir, plant: o.type === 'plantItem', have };
+      return { ids, show, need: o.count || 1, fir, plant: o.type === 'plantItem', have, dogTagLevel: o.dogTagLevel || 0 };
     });
     if (!all && !parts.some(p => p.have > 0)) continue;
     const met = parts.filter(p => p.have >= p.need).length;
@@ -415,4 +437,29 @@ export function useForQuest(inv, plan) {
     for (const id of p.ids) { if (left <= 0) break; left -= invTake(inv, id, left, p.fir); }
   }
   return inv;
+}
+
+// ---------- Scan rows: counting across several screenshots ----------
+// A scan row keeps how many it saw in each screenshot: shots = { [screenshotId]: count, manual: count }.
+// Normally those add up. When the screenshots overlap, the same tile can show up in two of them,
+// so "overlap" mode takes the biggest single-screenshot count instead (plus anything typed in by hand).
+// A count the person typed into the row (row.manual) always wins.
+export function rowCount(row, overlap = false) {
+  if (row.manual != null) return row.manual;
+  const shots = row.shots || {};
+  const seen = Object.entries(shots).filter(([k]) => k !== 'manual').map(([, n]) => n);
+  const fromShots = seen.length ? (overlap ? Math.max(...seen) : seen.reduce((a, b) => a + b, 0)) : 0;
+  return Math.max(1, fromShots + (shots.manual || 0));
+}
+
+export function mergeShots(a = {}, b = {}) {
+  const out = { ...a };
+  for (const [k, n] of Object.entries(b)) out[k] = (out[k] || 0) + n;
+  return out;
+}
+
+// How much of a row still has to go into the inventory: only the change since it was last added,
+// so pressing "Add" twice, or adding again after scanning more screenshots, never double counts.
+export function pendingForInventory(row) {
+  return (row.count || 0) - (row.added || 0);
 }

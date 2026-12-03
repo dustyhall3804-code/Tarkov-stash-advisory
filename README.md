@@ -23,6 +23,9 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 
 - Scan up to 10 screenshots at once, then press **Add these to my inventory** (or **Replace my inventory with these** after scanning your whole stash). You can also add items by name and change counts by hand.
 - Each item keeps a total count and how many are Found in Raid, so FIR-only hand-ins are checked properly.
+- Adding to the inventory only adds what changed since the last add, so pressing the button twice, or adding again after scanning more screenshots, never counts anything twice.
+- If your screenshots overlap, tick **My screenshots overlap**: an item seen in several screenshots is then counted once (the biggest count from any one screenshot) instead of added together. Each result says which screenshots it was seen in.
+- Dog tags (whose tiles show a player's nickname, not an item name) are read as BEAR or USEC tags. Quests that need tags from players of a minimum level show it.
 - Filter by category, search, show only items needed for quests or hideout, only items safe to sell, or only FIR items.
 - **What I can build** checks the next level of every hideout area against your items, plus the other areas it needs first. Trader loyalty and skill levels are listed but not checked.
 - **Quests I can hand in** lists open quests you hold items for, ready ones first.

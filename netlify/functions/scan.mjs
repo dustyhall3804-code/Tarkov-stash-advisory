@@ -34,10 +34,15 @@ Stackable items (ammo, money, some barter items) show a quantity number in the b
 Return one entry per distinct item you can see:
 - label: the short name text exactly as printed on the tile
 - guess: the full in-game item name if you recognise it, otherwise ""
-- count: total quantity across all copies of that item (add stack numbers; separate tiles each count as 1 unless they show a stack number)
+- count: how many of that item are in the screenshot. Each separate tile is 1. Only use a number on the tile when it is a STACK SIZE: a plain number in the bottom-right corner of stackable items like ammo, money, or some barter items.
+  Do NOT treat these as counts: durability, uses or resource numbers like "85/100", "0/40", "400/400" or "3/3", armor class, ammo loaded in a magazine, key uses, or the level number on a dog tag. Those tiles count as 1.
 - fir: true only if the tile shows the small "found in raid" checkmark icon, otherwise false
 
-Rules: only list items that are actually visible. Do not list items hidden inside closed containers. Do not invent items. If a label is unreadable, skip it.`;
+Dog tags are different: a dog tag tile shows a small metal tag picture and a dead player's NICKNAME (often with a level number) instead of a short name. Never use the nickname as the label.
+- For dog tags, set label and guess to "Dogtag BEAR" or "Dogtag USEC" when the tile, the tag picture or any visible text shows the faction, otherwise "Dogtag".
+- Each dog tag tile counts as 1. Combine all dog tags of the same faction into one entry.
+
+Rules: count every tile once; never list the same tile twice. Only list items that are actually visible. Do not list items hidden inside closed containers. Do not invent items. If a label is unreadable, skip it.`;
 
 const SCHEMA = {
   type: 'ARRAY',

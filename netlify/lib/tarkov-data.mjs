@@ -19,7 +19,7 @@ export const QUERY = `query StashAdvisor($gm: GameMode) {
     map { id }
     objectives {
       id type optional maps { id }
-      ... on TaskObjectiveItem { count foundInRaid items { id } }
+      ... on TaskObjectiveItem { count foundInRaid dogTagLevel items { id } }
     }
   }
   hideoutStations(gameMode: $gm) {
@@ -116,6 +116,7 @@ export function convertBackup({ items, itemsEn, tasks, tasksEn, hideout, hideout
       if (Array.isArray(o.items)) {
         obj.count = o.count ?? 1;
         obj.foundInRaid = !!o.foundInRaid;
+        if (o.dogTagLevel) obj.dogTagLevel = o.dogTagLevel;
         obj.items = o.items.map(itemId).filter(Boolean).map(id => ({ id }));
       }
       return obj;

@@ -30,7 +30,8 @@ const backup = {
     q1: { id: 'q1', name: 'q1 name', trader: THER, factionName: 'Any', kappaRequired: true, minPlayerLevel: 5, wikiLink: 'w',
       objectives: [
         { id: 'o1', type: 'giveItem', count: 2, optional: false, foundInRaid: true, items: [LEDX] },
-        { id: 'o2', type: 'visit', optional: false },
+        { id: 'o2', type: 'visit', optional: false, maps: ['map-customs'] },
+        { id: 'o3', type: 'giveItem', count: 5, optional: false, foundInRaid: true, dogTagLevel: 15, items: ['59f32bb586f774757e1e8442'] },
       ] },
   } } },
   tasksEn: { data: { 'q1 name': 'Medical Help' } },
@@ -61,7 +62,13 @@ await t('quests: names, trader, and only hand-in objectives kept', () => {
   const q = d.tasks[0];
   assert.equal(q.name, 'Medical Help');
   assert.equal(q.trader.name, 'Therapist');
-  assert.deepEqual(q.objectives, [{ id: 'o1', type: 'giveItem', optional: false, count: 2, foundInRaid: true, items: [{ id: LEDX }] }]);
+  assert.deepEqual(q.objectives[0], { id: 'o1', type: 'giveItem', optional: false, count: 2, foundInRaid: true, items: [{ id: LEDX }] });
+  assert.equal(q.objectives.length, 2);
+});
+await t('quests: dog tag minimum level and the quest map are kept', () => {
+  const q = d.tasks[0];
+  assert.equal(q.objectives[1].dogTagLevel, 15);
+  assert.equal(q.mapId, 'map-customs');
 });
 await t('hideout: FIR flag converted, money still recognised', () => {
   const reqs = d.hideoutStations[0].levels[0].itemRequirements;

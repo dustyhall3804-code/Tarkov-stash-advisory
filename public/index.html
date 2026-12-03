@@ -26,6 +26,7 @@
     <button role="tab" class="tab active" data-tab="scan" aria-selected="true">Scan stash</button>
     <button role="tab" class="tab" data-tab="prices" aria-selected="false">Price list</button>
     <button role="tab" class="tab" data-tab="quests" aria-selected="false">Quest items</button>
+    <button role="tab" class="tab" data-tab="maps" aria-selected="false">Maps</button>
     <button role="tab" class="tab" data-tab="settings" aria-selected="false">My profile</button>
   </nav>
 
@@ -94,6 +95,25 @@
       </div>
       <p class="hint" id="questCount"></p>
       <div id="questList" class="quest-list"></div>
+    </section>
+
+    <!-- MAPS -->
+    <section class="panel" id="tab-maps">
+      <div class="chips" id="mapChips" role="tablist" aria-label="Choose a map"></div>
+      <div class="map-layout">
+        <div class="viewer" id="viewer" tabindex="0" aria-label="Map. Scroll or pinch to zoom, drag to move, plus and minus keys to zoom, 0 to fit.">
+          <img id="mapImg" alt="" draggable="false">
+          <div class="viewer-loading" id="mapLoading">Loading map…</div>
+          <div class="viewer-ctl">
+            <button class="vbtn" id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+            <button class="vbtn" id="zoomOut" title="Zoom out" aria-label="Zoom out">&minus;</button>
+            <button class="vbtn" id="zoomReset" title="Fit to screen" aria-label="Fit to screen">&#x2922;</button>
+            <button class="vbtn" id="zoomFull" title="Full screen" aria-label="Full screen">&#x26F6;</button>
+          </div>
+          <div class="viewer-hint">Scroll or pinch to zoom · drag to move · double-click to zoom in</div>
+        </div>
+        <aside class="map-info" id="mapInfo"></aside>
+      </div>
     </section>
 
     <!-- SETTINGS -->

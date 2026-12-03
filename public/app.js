@@ -1,6 +1,7 @@
 import {
   CATEGORY_FILTERS, DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, priceInfo, slots, isCurrency, totalNeeded,
 } from './logic.js';
+import { initMaps } from './maps.js';
 
 // Prices, quests and hideout data come from this site's own /api/data function, which gets them from
 // tarkov.dev (or its backup files) and keeps the last good copy for when tarkov.dev is down.
@@ -148,6 +149,15 @@ function renderAll() {
   renderScan();
   renderPrices();
   renderQuests();
+  mapsTab?.refresh();
+}
+
+// Created after the page's elements exist; the info panel fills in once data has loaded.
+let mapsTab = null;
+try {
+  mapsTab = initMaps({ getData: () => state.data, getLevel: () => state.settings.level });
+} catch (e) {
+  console.error('Maps tab failed to start', e);
 }
 
 // ---------- scan ----------

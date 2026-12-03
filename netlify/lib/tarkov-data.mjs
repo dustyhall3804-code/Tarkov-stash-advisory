@@ -151,6 +151,90 @@ export async function fromBackup(mode, fetchImpl = fetch) {
   return convertBackup({ items, itemsEn, tasks, tasksEn, hideout, hideoutEn, traders, tradersEn });
 }
 
+// ---------- Maps: extracts, transits, bosses, raid length ----------
+// Loaded separately from prices so a problem here never breaks the price list.
+
+export const MAPS_QUERY = `query StashAdvisorMaps($gm: GameMode) {
+  maps(gameMode: $gm) {
+    id name normalizedName raidDuration players minPlayerLevel maxPlayerLevel wiki
+    bosses { boss { name } spawnChance }
+    extracts { name faction }
+    transits { description map { name normalizedName } }
+  }
+}`;
+
+// One shape for both sources; bosses grouped by name (Raiders, Rogues etc. come as many spawn groups).
+export function tidyMaps(list) {
+  return (list || []).filter(m => m && m.normalizedName).map(m => {
+    const bosses = new Map();
+    for (const b of m.bosses || []) {
+      const name = b.boss?.name ?? b.name;
+      if (!name) continue;
+      const cur = bosses.get(name) || { name, chance: 0, groups: 0 };
+      cur.chance = Math.max(cur.chance, Number(b.spawnChance) || 0);
+      cur.groups++;
+      bosses.set(name, cur);
+    }
+    const seen = new Set();
+    const extracts = [];
+    for (const e of m.extracts || []) {
+      const key = `${e.faction}|${e.name}`;
+      if (!e.name || seen.has(key)) continue;
+      seen.add(key);
+      extracts.push({ name: e.name, faction: e.faction || null });
+    }
+    return {
+      id: m.id,
+      name: m.name,
+      normalizedName: m.normalizedName,
+      raidDuration: m.raidDuration ?? null,
+      players: m.players ?? null,
+      minPlayerLevel: m.minPlayerLevel ?? 0,
+      maxPlayerLevel: m.maxPlayerLevel ?? 100,
+      wiki: m.wiki ?? null,
+      bosses: [...bosses.values()].sort((a, b) => b.chance - a.chance || a.name.localeCompare(b.name)),
+      extracts,
+      transits: (m.transits || []).map(t => ({ description: t.description, to: t.map?.normalizedName ?? null })),
+    };
+  });
+}
+
+export function convertMaps({ maps, mapsEn }) {
+  const t = key => mapsEn?.data?.[key] ?? key;
+  const all = maps.data.maps || {};
+  const mobs = maps.data.mobs || {};
+  return Object.values(all).map(x => ({
+    id: x.id,
+    name: t(x.name),
+    normalizedName: x.normalizedName,
+    raidDuration: x.raidDuration,
+    players: x.players,
+    minPlayerLevel: x.minPlayerLevel,
+    maxPlayerLevel: x.maxPlayerLevel,
+    wiki: x.wiki,
+    bosses: (x.bosses || []).map(b => ({ name: t(mobs[b.mob]?.name ?? b.mob), spawnChance: b.spawnChance })),
+    extracts: (x.extracts || []).map(e => ({ name: t(e.name), faction: e.faction })),
+    transits: (x.transits || []).map(tr => ({ description: t(tr.description), map: all[tr.map] ? { normalizedName: all[tr.map].normalizedName } : null })),
+  }));
+}
+
+export async function loadMaps(mode, fetchImpl = fetch, { skipApi = false } = {}) {
+  if (!skipApi) {
+    try {
+      const json = await getJson(fetchImpl, API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: MAPS_QUERY, variables: { gm: mode } }),
+      }, 15_000);
+      const list = json?.data?.maps;
+      if (Array.isArray(list) && list.length) return tidyMaps(list);
+    } catch { /* fall through to the backup files */ }
+  }
+  const m = mode === 'pve' ? 'pve' : 'regular';
+  const [maps, mapsEn] = await Promise.all(['maps', 'maps_en'].map(f => getJson(fetchImpl, `${BACKUP}/${m}/${f}`, {}, 20_000)));
+  return tidyMaps(convertMaps({ maps, mapsEn }));
+}
+
 // Netlify functions can return at most 6 MB, and the full data is about 5.6 MB.
 // Drop what the page never uses: every trader offer except the best one (the page only uses the best),
 // quest objectives that are not item hand-ins, and item slugs.
@@ -170,14 +254,18 @@ export function compact(d) {
 }
 
 // Try the API, then the backup files. Throws with both reasons if neither works.
+// Map details are added on top; if they fail, prices still load (with an empty map list).
 export async function loadFresh(mode, fetchImpl = fetch) {
+  let result;
   try {
-    return { data: compact(await fromApi(mode, fetchImpl)), source: 'api' };
+    result = { data: compact(await fromApi(mode, fetchImpl)), source: 'api' };
   } catch (apiErr) {
     try {
-      return { data: compact(await fromBackup(mode, fetchImpl)), source: 'backup' };
+      result = { data: compact(await fromBackup(mode, fetchImpl)), source: 'backup' };
     } catch (backupErr) {
       throw new Error(`tarkov.dev API: ${apiErr.message}. Backup files: ${backupErr.message}`);
     }
   }
+  result.data.maps = await loadMaps(mode, fetchImpl, { skipApi: result.source === 'backup' }).catch(() => []);
+  return result;
 }

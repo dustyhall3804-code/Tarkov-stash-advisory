@@ -81,6 +81,52 @@ await t('incomplete backup is rejected', () => {
   assert.throws(() => convertBackup(broken), /incomplete/);
 });
 
+// ---- Maps ----
+const mapsBackup = {
+  maps: { data: {
+    maps: {
+      gz: { id: 'gz', name: 'gz Name', normalizedName: 'ground-zero', raidDuration: 30, players: '9-10', minPlayerLevel: 0, maxPlayerLevel: 20, wiki: 'w',
+        bosses: [], extracts: [{ name: 'ex_a', faction: 'pmc' }, { name: 'ex_a', faction: 'pmc' }, { name: 'ex_b', faction: 'shared' }],
+        transits: [{ description: 'TR_1', map: 'st' }] },
+      gz21: { id: 'gz21', name: 'gz21 Name', normalizedName: 'ground-zero-21', raidDuration: 30, players: '9-12', minPlayerLevel: 0, maxPlayerLevel: 100,
+        bosses: [{ mob: 'raider', spawnChance: 0.3 }, { mob: 'raider', spawnChance: 0.6 }, { mob: 'priest', spawnChance: 0.02 }], extracts: [{ name: 'ex_c' }], transits: [] },
+      st: { id: 'st', name: 'st Name', normalizedName: 'streets-of-tarkov', bosses: [], extracts: [], transits: [] },
+    },
+    mobs: { raider: { name: 'raider' }, priest: { name: 'priest' } },
+  } },
+  mapsEn: { data: { 'gz Name': 'Ground Zero', 'gz21 Name': 'Ground Zero 21+', 'st Name': 'Streets of Tarkov', ex_a: 'Emercom Checkpoint', ex_b: 'Scav Checkpoint (Co-op)', ex_c: 'Mira Ave', TR_1: 'Transit to Streets of Tarkov', raider: 'Raider', priest: 'Cultist Priest' } },
+};
+const { convertMaps, tidyMaps } = await import('../netlify/lib/tarkov-data.mjs');
+const { pickMapData, MAP_LIST } = await import('../public/maps.js');
+const maps = tidyMaps(convertMaps(mapsBackup));
+const gz = maps.find(m => m.normalizedName === 'ground-zero');
+const gz21 = maps.find(m => m.normalizedName === 'ground-zero-21');
+
+await t('maps: English names, duplicate extracts dropped, transits point at a map', () => {
+  assert.equal(gz.name, 'Ground Zero');
+  assert.deepEqual(gz.extracts, [{ name: 'Emercom Checkpoint', faction: 'pmc' }, { name: 'Scav Checkpoint (Co-op)', faction: 'shared' }]);
+  assert.deepEqual(gz.transits, [{ description: 'Transit to Streets of Tarkov', to: 'streets-of-tarkov' }]);
+  assert.deepEqual(gz21.extracts, [{ name: 'Mira Ave', faction: null }]);
+});
+await t('maps: boss spawn groups merged, highest chance kept, sorted by chance', () => {
+  assert.deepEqual(gz21.bosses, [{ name: 'Raider', chance: 0.6, groups: 2 }, { name: 'Cultist Priest', chance: 0.02, groups: 1 }]);
+});
+await t('maps: the API shape (boss { name }) gives the same result', () => {
+  const api = tidyMaps([{ normalizedName: 'x', name: 'X', bosses: [{ boss: { name: 'Killa' }, spawnChance: 0.6 }], extracts: [], transits: [{ description: 'To Y', map: { normalizedName: 'y' } }] }]);
+  assert.deepEqual(api[0].bosses, [{ name: 'Killa', chance: 0.6, groups: 1 }]);
+  assert.equal(api[0].transits[0].to, 'y');
+});
+await t('maps: Ground Zero picks the version for the player level', () => {
+  const entry = MAP_LIST.find(m => m.key === 'ground-zero');
+  assert.equal(pickMapData(entry, maps, 15).normalizedName, 'ground-zero');
+  assert.equal(pickMapData(entry, maps, 30).normalizedName, 'ground-zero-21');
+  assert.equal(pickMapData(MAP_LIST.find(m => m.key === 'customs'), maps, 30), null, 'missing map data is null, not an error');
+});
+await t('maps: every map in the list has an image file', async () => {
+  const { existsSync } = await import('node:fs');
+  for (const m of MAP_LIST) assert.ok(existsSync(new URL(`../public/maps/${m.key}.webp`, import.meta.url)), m.key);
+});
+
 // ---- The /api/data function ----
 function fakeStore(initial = {}) {
   const m = new Map(Object.entries(initial));

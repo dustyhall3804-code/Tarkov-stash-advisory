@@ -3,14 +3,29 @@
 // The Google API key lives in the GEMINI_API_KEY environment variable, never in the browser.
 // Optional: set SCAN_PASSCODE so only people you give the passcode to can use your key.
 
-const MODELS = [...new Set([process.env.GEMINI_MODEL, 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash'].filter(Boolean))];
+const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+// Google retires model names often (gemini-2.5-flash and gemini-3.5-flash are already gone for new keys).
+// Try these in order; if none works, ask Google which Flash models this key can use and try those.
+const MODELS = [...new Set([
+  process.env.GEMINI_MODEL,
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-flash-latest',
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+].filter(Boolean))];
+const MAX_DISCOVERED = 3;
 const MAX_BYTES = 5 * 1024 * 1024;
-// Netlify allows 60 s per request; leave room to try a second model if the first one stalls.
-const CALL_TIMEOUT_MS = 25_000;
-// Failures where another model may still work: model missing (404), that model's quota used up (429),
-// Google overloaded (5xx), or the request never got an answer (0 = network error or timeout).
-// 400 / 401 / 403 mean a bad request or a bad key, which no other model will fix.
-const TRY_NEXT = new Set([0, 404, 429, 500, 502, 503, 504]);
+// Netlify allows 60 s per request. Most failures (retired model, quota) come back in under a second;
+// this cap stops one stalled model from using up the whole minute.
+const CALL_TIMEOUT_MS = 20_000;
+const TOTAL_BUDGET_MS = 50_000;
+
+// The model that last worked on this server instance; tried first next time.
+let lastGood = null;
+
+// A bad or missing API key will fail on every model, so stop instead of trying the rest.
+const isKeyProblem = r => r.status === 401 || /api key|api_key/i.test(r.body?.error?.message || '');
 
 const PROMPT = `This is a screenshot of an Escape from Tarkov inventory or stash grid.
 Every item tile has a SHORT NAME printed in its top-right corner (for example "Salewa", "GPU", "M4A1", "Tushonka", "LEDX", "Bolts").
@@ -43,17 +58,35 @@ const json = (status, body) => new Response(JSON.stringify(body), {
   headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
 });
 
-async function callGemini(model, key, image, mimeType) {
+// Ask Google which models this key can use; keep plain Flash / Flash-Lite text models, newest first.
+async function discoverModels(key) {
+  try {
+    const res = await fetch(`${API_BASE}/models?pageSize=1000`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return [];
+    const body = await res.json();
+    const ver = n => (n.match(/gemini-([\d.]+)/)?.[1] || '0').split('.').map(Number);
+    const newer = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); } return 0; };
+    return (body.models || [])
+      .filter(m => (m.supportedGenerationMethods || m.supportedActions || []).includes('generateContent'))
+      .map(m => String(m.name || '').replace(/^models\//, ''))
+      .filter(n => /^gemini-[\d.]+-flash(-lite)?$/.test(n))
+      .sort((a, b) => newer(a, b) || (a.endsWith('-lite') - b.endsWith('-lite')));
+  } catch {
+    return [];
+  }
+}
+
+async function callGemini(model, key, image, mimeType, timeoutMs = CALL_TIMEOUT_MS) {
   let res;
   try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    res = await fetch(`${API_BASE}/models/${model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: image } }, { text: PROMPT }] }],
         generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA },
       }),
-      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
     const why = e?.name === 'TimeoutError' ? 'it took too long to answer' : 'the request failed';
@@ -91,20 +124,45 @@ export default async (req) => {
   if (image.length * 0.75 > MAX_BYTES) return json(413, { error: 'Image too large (max 5 MB). The page shrinks images automatically; try a smaller crop.' });
   if (!/^image\/(png|jpeg|webp)$/.test(mimeType)) return json(400, { error: 'Only PNG, JPEG or WebP' });
 
+  const started = Date.now();
   const tried = [];
-  for (const model of MODELS) {
-    const r = await callGemini(model, key, image, mimeType);
-    if (r.ok) return json(200, { model, items: readItems(r.body) });
-    tried.push(r);
-    if (!TRY_NEXT.has(r.status)) break;
-  }
+  const attempt = async model => {
+    const left = TOTAL_BUDGET_MS - (Date.now() - started);
+    const r = await callGemini(model, key, image, mimeType, Math.max(1_000, Math.min(CALL_TIMEOUT_MS, left)));
+    tried.push({ model, ...r });
+    if (r.ok) lastGood = model;
+    return r;
+  };
+  const outOfTime = () => Date.now() - started > TOTAL_BUDGET_MS;
 
-  const last = tried[tried.length - 1];
-  // Report the most useful failure: a rate limit on any model beats "model not found" on another.
-  if (tried.some(r => r.status === 429)) return json(429, { error: 'Gemini rate limit hit. Wait a minute and try again.' });
-  const msg = last?.body?.error?.message || `Gemini error ${last?.status}`;
-  return json(502, { error: msg });
+  const order = [...new Set([lastGood, ...MODELS].filter(Boolean))];
+  for (const model of order) {
+    const r = await attempt(model);
+    if (r.ok) return json(200, { model, items: readItems(r.body) });
+    if (isKeyProblem(r) || outOfTime()) return failure(tried);
+  }
+  // Every known name failed: find out what this key can actually use.
+  const found = (await discoverModels(key)).filter(m => !order.includes(m)).slice(0, MAX_DISCOVERED);
+  for (const model of found) {
+    if (outOfTime()) break;
+    const r = await attempt(model);
+    if (r.ok) return json(200, { model, items: readItems(r.body) });
+    if (isKeyProblem(r)) break;
+  }
+  return failure(tried);
 };
+
+function failure(tried) {
+  const last = tried[tried.length - 1];
+  if (last && isKeyProblem(last)) {
+    return json(502, { error: `Gemini rejected the API key: ${last.body?.error?.message || last.status}. Check GEMINI_API_KEY in Netlify.` });
+  }
+  // A rate limit is the most useful thing to report: the other models failing usually just means "retired".
+  if (tried.some(r => r.status === 429)) return json(429, { error: 'Gemini rate limit hit. Wait a minute and try again.' });
+  const short = s => String(s || '').split(/(?<=\.)\s/)[0].slice(0, 140);
+  const detail = tried.map(r => `${r.model}: ${short(r.body?.error?.message) || `error ${r.status}`}`).join(' | ');
+  return json(502, { error: `No Gemini model worked. Set GEMINI_MODEL in Netlify to a current model name from aistudio.google.com. Details: ${detail}` });
+}
 
 export const config = {
   path: '/api/scan',

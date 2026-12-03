@@ -15,9 +15,16 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 1. Create a new GitHub repo and push this folder to it.
 2. In Netlify: **Add new site > Import an existing project**, pick the repo. Leave build command empty. Publish directory and functions folder are read from `netlify.toml`.
 3. Get a Gemini key at https://aistudio.google.com/apikey
-4. In Netlify: **Site configuration > Environment variables**, add `GEMINI_API_KEY` = your key. Optional: `GEMINI_MODEL` to force a model (default tries `gemini-3.5-flash`, then `gemini-flash-latest`, then `gemini-2.5-flash`).
+4. In Netlify: **Site configuration > Environment variables**, add `GEMINI_API_KEY` = your key. Optional: `GEMINI_MODEL` to force a model. By default it tries `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-flash-latest`, `gemini-3.5-flash-lite` and `gemini-flash-lite-latest`; if Google has retired all of those, it asks Google which Flash models your key can use and tries the newest.
 5. Recommended: also add `SCAN_PASSCODE` = any word you pick. Friends get asked for it the first time they scan, and their browser remembers it. Without it, anyone who finds the URL can spend your Gemini quota.
 6. Redeploy. Send your friends the URL (and the passcode).
+
+## Maps tab
+
+- 13 maps (images in `public/maps/`), with zoom (scroll, pinch, double-click, + / - keys), drag to move, and full screen.
+- Beside each map: raid time, player count, bosses with spawn chance, extracts grouped by PMC / Scav / shared, and transits (click one to jump to that map). These come from the same tarkov.dev data as prices.
+- Ground Zero shows the under-21 or 21+ version based on the PMC level in My profile.
+- Map art credits are shown under each map. Most maps are by Re3MR (re3mr.com, CC BY-NC-SA 4.0: free for non-commercial use with credit). The Lab map was drawn for an old game version, so some details may be out of date.
 
 ## How the call is made
 
@@ -32,7 +39,7 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 - The AI reads the short-name labels on item tiles. Small or cluttered screenshots cause misreads; the page flags fuzzy matches and lets you correct any row.
 - Gemini's free tier is rate limited and Google may use free-tier inputs to improve its products. If friends hit limits, enable billing on the key.
 - Scans are limited to 10 per minute per IP address (Netlify's built-in rate limit, free on all plans). Without `SCAN_PASSCODE`, anyone with the URL can still use your key's quota within that limit.
-- If one Gemini model is missing, rate limited, overloaded or unreachable, the function tries the next one. A bad key stops straight away with Google's error message.
+- If a Gemini model is retired, rate limited, overloaded or unreachable, the function tries the next one and remembers which one worked. A bad key stops straight away with Google's error message. If nothing works, the error lists what each model said.
 
 ## Tests
 

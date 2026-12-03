@@ -321,13 +321,15 @@ export function hideoutPlan(data, settings, inv) {
   return out.sort((a, b) => b.ready - a.ready || b.stationsMet - a.stationsMet || b.progress - a.progress || a.station.localeCompare(b.station));
 }
 
-// Open quests with item hand-ins, and how much of each your inventory covers.
-// Only quests you hold at least one needed item for are returned.
-export function questPlan(data, settings, inv) {
+// Quests with item hand-ins, and how much of each your inventory covers.
+// By default only open quests you hold at least one needed item for; { all: true } returns every
+// matching quest, and { includeDone: true } keeps finished ones too (marked done).
+export function questPlan(data, settings, inv, { all = false, includeDone = false } = {}) {
   const done = new Set(settings.completedTasks || []);
   const out = [];
   for (const t of data.tasks || []) {
-    if (done.has(t.id)) continue;
+    const isDone = done.has(t.id);
+    if (isDone && !includeDone) continue;
     if (settings.faction !== 'Any' && t.factionName && t.factionName !== 'Any' && t.factionName !== settings.faction) continue;
     if (settings.kappaOnly && !t.kappaRequired) continue;
     const objs = (t.objectives || []).filter(o => HAND_IN_TYPES.has(o.type) && o.items?.length && !o.optional);
@@ -340,17 +342,66 @@ export function questPlan(data, settings, inv) {
       const show = ids.reduce((b, id) => (haveFor(inv, id, fir) > haveFor(inv, b, fir) ? id : b), ids[0]);
       return { ids, show, need: o.count || 1, fir, plant: o.type === 'plantItem', have };
     });
-    if (!parts.some(p => p.have > 0)) continue;
+    if (!all && !parts.some(p => p.have > 0)) continue;
     const met = parts.filter(p => p.have >= p.need).length;
     const levelOk = !t.minPlayerLevel || settings.level >= t.minPlayerLevel;
     out.push({
       id: t.id, name: t.name, trader: t.trader?.name, wikiLink: t.wikiLink, minPlayerLevel: t.minPlayerLevel || 0,
+      mapId: t.mapId || null, factionName: t.factionName, done: isDone,
       kappa: !!t.kappaRequired, parts, met, levelOk,
       ready: met === parts.length,
       progress: parts.reduce((s, p) => s + Math.min(1, p.have / p.need), 0) / parts.length,
     });
   }
-  return out.sort((a, b) => b.ready - a.ready || b.levelOk - a.levelOk || b.progress - a.progress || a.minPlayerLevel - b.minPlayerLevel || a.name.localeCompare(b.name));
+  return out.sort((a, b) => a.done - b.done || b.ready - a.ready || b.levelOk - a.levelOk || b.progress - a.progress || a.minPlayerLevel - b.minPlayerLevel || a.name.localeCompare(b.name));
+}
+
+// ---------- Grouping quest lists ----------
+export const GROUPINGS = [
+  { key: 'progress', label: 'How close' },
+  { key: 'trader', label: 'Trader' },
+  { key: 'map', label: 'Map' },
+  { key: 'level', label: 'Level' },
+  { key: 'none', label: 'No groups' },
+];
+const TRADER_ORDER = ['Prapor', 'Therapist', 'Fence', 'Skier', 'Peacekeeper', 'Mechanic', 'Ragman', 'Jaeger', 'Ref', 'Lightkeeper', 'BTR Driver'];
+const PROGRESS_GROUPS = [
+  { key: 'ready', label: 'Ready to hand in', test: p => !p.done && p.ready },
+  { key: 'almost', label: 'Almost there (half or more)', test: p => !p.done && p.progress >= 0.5 },
+  { key: 'started', label: 'Started (have some items)', test: p => !p.done && p.progress > 0 },
+  { key: 'none', label: 'Nothing collected yet', test: p => !p.done },
+  { key: 'done', label: 'Completed', test: () => true },
+];
+
+export function progressGroup(p) {
+  return PROGRESS_GROUPS.find(g => g.test(p)).key;
+}
+
+// Split quest plans into labelled groups, in a sensible order. mapName turns a map id into a name.
+export function groupQuests(plans, by, mapName = () => null) {
+  if (by === 'none') return [{ key: 'all', label: 'All quests', plans }];
+  const groups = new Map();
+  const put = (key, label, order, p) => {
+    if (!groups.has(key)) groups.set(key, { key, label, order, plans: [] });
+    groups.get(key).plans.push(p);
+  };
+  for (const p of plans) {
+    if (by === 'progress') {
+      const i = PROGRESS_GROUPS.findIndex(g => g.test(p));
+      put(PROGRESS_GROUPS[i].key, PROGRESS_GROUPS[i].label, i, p);
+    } else if (by === 'trader') {
+      const name = p.trader || 'Other';
+      const i = TRADER_ORDER.indexOf(name);
+      put(name, name, i < 0 ? 100 : i, p);
+    } else if (by === 'map') {
+      const name = (p.mapId && mapName(p.mapId)) || null;
+      put(name || 'any', name || 'Any map / hand-in only', name ? 0 : 1, p);
+    } else if (by === 'level') {
+      const lo = Math.floor(Math.max(0, (p.minPlayerLevel || 1) - 1) / 10) * 10 + 1;
+      put(`l${lo}`, `Level ${lo} to ${lo + 9}`, lo, p);
+    }
+  }
+  return [...groups.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
 }
 
 // Remove what a built hideout level or a handed-in quest used up.

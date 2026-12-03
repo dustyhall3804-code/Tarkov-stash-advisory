@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { data as base } from './mock-data.mjs';
-import { DEFAULT_SETTINGS, invAdd, invSet, invTake, haveFor, hideoutPlan, questPlan, useForHideout, useForQuest } from '../public/logic.js';
+import { DEFAULT_SETTINGS, groupQuests, progressGroup, invAdd, invSet, invTake, haveFor, hideoutPlan, questPlan, useForHideout, useForQuest } from '../public/logic.js';
 
 const S = (o = {}) => ({ ...DEFAULT_SETTINGS, stationLevels: {}, completedTasks: [], ...o });
 // Add a second station so station-level requirements can be checked.
@@ -104,6 +104,25 @@ t('quests: "any of these" shows the item you actually hold', () => {
   const p = questPlan(d, S(), { salewa: { n: 2, fir: 0 } }).find(x => x.id === 't9');
   assert.equal(p.parts[0].show, 'salewa');
   assert.ok(p.ready);
+});
+
+t('quests: all=true includes quests with nothing collected; includeDone keeps finished ones', () => {
+  const s = S({ completedTasks: ['t1'], faction: 'BEAR' });
+  assert.deepEqual(questPlan(data, s, {}, { all: true }).map(p => p.id), ['t2']);
+  const withDone = questPlan(data, s, {}, { all: true, includeDone: true });
+  assert.deepEqual(withDone.map(p => [p.id, p.done]), [['t2', false], ['t1', true]]);
+});
+t('groups: by progress, trader, map and level', () => {
+  const d = structuredClone(data);
+  d.tasks[0].mapId = 'm-customs';
+  const plans = questPlan(d, S({ completedTasks: ['t3'], level: 30 }), { gpu: { n: 1, fir: 0 }, salewa: { n: 3, fir: 3 } }, { all: true, includeDone: true });
+  const by = key => groupQuests(plans, key, id => (id === 'm-customs' ? 'Customs' : null)).map(g => `${g.label}:${g.plans.map(p => p.id).join(',')}`);
+  assert.deepEqual(by('progress'), ['Ready to hand in:t1', 'Almost there (half or more):t2', 'Completed:t3']);
+  assert.deepEqual(by('trader'), ['Therapist:t1', 'Peacekeeper:t3', 'Mechanic:t2']);
+  assert.deepEqual(by('map'), ['Customs:t1', 'Any map / hand-in only:t2,t3']);
+  assert.deepEqual(by('level'), ['Level 1 to 10:t1,t3', 'Level 11 to 20:t2']);
+  assert.equal(groupQuests(plans, 'none').length, 1);
+  assert.equal(progressGroup(plans.find(p => p.id === 't2')), 'almost');
 });
 
 console.log(`\ninventory: ${passed} tests passed`);

@@ -26,6 +26,7 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 - Filter by category, search, show only items needed for quests or hideout, only items safe to sell, or only FIR items.
 - **What I can build** checks the next level of every hideout area against your items, plus the other areas it needs first. Trader loyalty and skill levels are listed but not checked.
 - **Quests I can hand in** lists open quests you hold items for, ready ones first.
+- Both quest lists (here and on the Quest items tab) can be grouped by how close you are, trader, map or level. Long groups start folded; click a heading to open it.
 - "Mark as built" and "Hand in" update your profile and take the used items out of your inventory. Both have Undo.
 - Saved in each person's browser, one inventory for PvP and one for PvE.
 

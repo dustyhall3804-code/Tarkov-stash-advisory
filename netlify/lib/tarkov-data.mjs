@@ -16,8 +16,9 @@ export const QUERY = `query StashAdvisor($gm: GameMode) {
   tasks(gameMode: $gm) {
     id name minPlayerLevel kappaRequired factionName wikiLink
     trader { name }
+    map { id }
     objectives {
-      id type optional
+      id type optional maps { id }
       ... on TaskObjectiveItem { count foundInRaid items { id } }
     }
   }
@@ -109,8 +110,9 @@ export function convertBackup({ items, itemsEn, tasks, tasksEn, hideout, hideout
     factionName: t.factionName || 'Any',
     wikiLink: t.wikiLink ?? null,
     trader: { name: tTrader(traderTable[t.trader]?.name ?? '') },
+    map: t.map ? { id: itemId(t.map) } : null,
     objectives: (t.objectives || []).map(o => {
-      const obj = { id: o.id, type: o.type, optional: !!o.optional };
+      const obj = { id: o.id, type: o.type, optional: !!o.optional, maps: (o.maps || []).map(itemId).filter(Boolean).map(id => ({ id })) };
       if (Array.isArray(o.items)) {
         obj.count = o.count ?? 1;
         obj.foundInRaid = !!o.foundInRaid;
@@ -271,7 +273,14 @@ export function compact(d) {
     i.sellFor = best ? [best] : [];
     delete i.normalizedName;
   }
-  for (const t of d.tasks) t.objectives = (t.objectives || []).filter(o => HAND_IN.has(o.type) && o.items?.length);
+  for (const t of d.tasks) {
+    // Where the quest happens: its own map, or the one map all its objectives point at. Null = any map.
+    const objMaps = [...new Set((t.objectives || []).flatMap(o => (o.maps || []).map(m => m?.id)).filter(Boolean))];
+    t.mapId = t.map?.id || (objMaps.length === 1 ? objMaps[0] : null);
+    delete t.map;
+    t.objectives = (t.objectives || []).filter(o => HAND_IN.has(o.type) && o.items?.length);
+    for (const o of t.objectives) delete o.maps;
+  }
   return d;
 }
 

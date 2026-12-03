@@ -34,6 +34,11 @@
   <main>
     <!-- SCAN -->
     <section class="panel active" id="tab-scan">
+      <ol class="steps" id="steps">
+        <li><b>Scan</b><span>Drop screenshots of your stash below and press Analyze.</span></li>
+        <li><b>Save</b><span>Press "Add these to my inventory" under the results.</span></li>
+        <li><b>Plan</b><span>Open Inventory to see what you can build and which quests you can hand in.</span></li>
+      </ol>
       <div class="drop" id="drop" tabindex="0">
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
         <div class="drop-inner" id="dropInner">
@@ -109,6 +114,7 @@
           <input type="search" id="qpSearch" placeholder="Search quests…" aria-label="Search quests">
           <label class="check"><input type="checkbox" id="qpReadyOnly"> Only ones I can hand in now</label>
         </div>
+        <div class="groupby" data-list="inv" id="invGroupBy"></div>
         <p class="hint" id="qpInfo"></p>
         <div id="qpList" class="plan-list"></div>
       </div>
@@ -151,6 +157,7 @@
         </select>
         <label class="check"><input type="checkbox" id="showDone"> Show completed</label>
       </div>
+      <div class="groupby" data-list="quests" id="questGroupBy"></div>
       <p class="hint" id="questCount"></p>
       <div id="questList" class="quest-list"></div>
     </section>
@@ -208,6 +215,7 @@
     </section>
   </main>
 
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <datalist id="itemNames"></datalist>
   <footer class="foot">Fan-made tool. Not affiliated with Battlestate Games. Prices are estimates; check the flea before you list.</footer>
   <script type="module" src="app.js"></script>

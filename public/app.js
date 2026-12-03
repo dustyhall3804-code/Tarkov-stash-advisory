@@ -1,6 +1,6 @@
 import {
   CATEGORY_FILTERS, DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, priceInfo, slots, isCurrency, totalNeeded,
-  invAdd, invSet, hideoutPlan, questPlan, useForHideout, useForQuest,
+  invAdd, invSet, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
 } from './logic.js';
 import { initMaps } from './maps.js';
 
@@ -29,6 +29,8 @@ const state = {
   invFilter: 'all',
   invView: 'items',
   undo: null,
+  groupBy: loadGroupBy(),
+  folded: { quests: new Map(), inv: new Map() }, // group key -> true (folded) / false (open), set by the user
   priceFilter: 'all',
   priceShown: PAGE,
   loadedAt: null,
@@ -37,6 +39,10 @@ const state = {
 function loadSettings() {
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('tsa-settings') || '{}') }; }
   catch { return { ...DEFAULT_SETTINGS }; }
+}
+function loadGroupBy() {
+  const def = { quests: 'trader', inv: 'progress' };
+  try { return { ...def, ...JSON.parse(localStorage.getItem('tsa-groupby') || '{}') }; } catch { return def; }
 }
 function saveSettings() {
   try { localStorage.setItem('tsa-settings', JSON.stringify(state.settings)); } catch { /* storage blocked */ }
@@ -445,6 +451,93 @@ $('#results').addEventListener('click', e => {
   renderScan();
 });
 
+// ---------- quest cards and groups (Quest items tab and Inventory) ----------
+const mapName = id => state.data?.maps?.find(m => m.id === id)?.name || null;
+
+function questCard(p, { doneBox }) {
+  const missing = p.parts.length - p.met;
+  const status = p.done ? '<span class="badge b-done">Done</span>'
+    : p.ready ? '<span class="badge b-SELL_FLEA">Ready to hand in</span>'
+      : p.progress > 0 ? `<span class="badge b-KEEP">${Math.round(p.progress * 100)}% · ${missing} to go</span>`
+        : '<span class="badge b-none">Not started</span>';
+  const where = p.mapId && mapName(p.mapId);
+  const items = p.parts.map(x => {
+    const others = x.ids.length - 1;
+    const name = esc(itemName(x.show)) + (others ? ` <small>or ${others} other${others > 1 ? 's' : ''}</small>` : '');
+    return `<div class="qitem">${itemIcon(x.show)}<span>${name}</span>${need(x.have, x.need)}${x.fir ? '<span class="tag fir" title="Must be Found in Raid">FIR</span>' : ''}${x.plant ? '<span class="tag" title="Placed on the map, not handed to the trader">plant</span>' : ''}</div>`;
+  }).join('');
+  return `<div class="plan${p.ready && !p.done ? ' ready' : ''}${p.done ? ' done' : ''}">
+    <header>
+      ${doneBox ? `<label class="check donebox" title="Mark this quest finished"><input type="checkbox" class="qdone" data-id="${esc(p.id)}"${p.done ? ' checked' : ''}> Done</label>` : ''}
+      <h3>${p.wikiLink ? `<a href="${esc(p.wikiLink)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}</h3>
+      ${status}
+      ${p.ready && !p.done ? `<button class="btn primary sm" data-handin="${esc(p.id)}" title="Mark done and take the items out of your inventory">Hand in</button>` : ''}
+    </header>
+    <div class="meta">
+      <span class="tag">${esc(p.trader || '')}</span>
+      ${where ? `<span class="tag">${esc(where)}</span>` : ''}
+      ${p.minPlayerLevel ? `<span class="tag ${p.levelOk ? '' : 'unmet'}" title="${p.levelOk ? 'Your level is high enough' : 'Your PMC level is too low'}">Lv ${p.minPlayerLevel}</span>` : ''}
+      ${p.kappa ? '<span class="tag kappa">Kappa</span>' : ''}
+      ${p.factionName && p.factionName !== 'Any' ? `<span class="tag">${esc(p.factionName)}</span>` : ''}
+    </div>
+    ${p.done ? '' : `<div class="bar"><i style="width:${Math.round(p.progress * 100)}%"></i></div>`}
+    <div class="qitems">${items}</div>
+  </div>`;
+}
+
+function renderGroupBar(list) {
+  const el = list === 'quests' ? $('#questGroupBy') : $('#invGroupBy');
+  const cur = state.groupBy[list];
+  el.innerHTML = `<span class="gb-label">Group by</span>` + GROUPINGS.map(g => `<button class="chip${g.key === cur ? ' on' : ''}" data-group="${g.key}">${esc(g.label)}</button>`).join('');
+}
+
+function renderGroups(el, plans, list, opts) {
+  renderGroupBar(list);
+  const by = state.groupBy[list];
+  const groups = groupQuests(plans, by, mapName);
+  const userSet = state.folded[list];
+  // Unless the user opened or folded a group: fold "nothing yet" and "completed", and fold every
+  // group when the list is long, so the headings fit on screen.
+  const foldByDefault = g => (by === 'progress' ? g.key === 'none' || g.key === 'done' : groups.length > 1 && plans.length > 30);
+  const isFolded = g => (userSet.has(g.key) ? userSet.get(g.key) : foldByDefault(g));
+  el.innerHTML = groups.map(g => {
+    const ready = g.plans.filter(p => p.ready && !p.done).length;
+    return `<details class="group" data-key="${esc(g.key)}"${isFolded(g) ? '' : ' open'}>
+      <summary><span class="g-name">${esc(g.label)}</span><span class="g-count">${g.plans.length} quest${g.plans.length > 1 ? 's' : ''}${ready ? ` · <b>${ready} ready</b>` : ''}</span></summary>
+      <div class="plan-list">${g.plans.map(p => questCard(p, opts)).join('')}</div>
+    </details>`;
+  }).join('') || '<div class="empty">No quests match.</div>';
+}
+
+document.querySelectorAll('.groupby').forEach(bar => bar.addEventListener('click', e => {
+  const b = e.target.closest('[data-group]');
+  if (!b) return;
+  const list = bar.dataset.list;
+  state.groupBy[list] = b.dataset.group;
+  state.folded[list].clear();
+  try { localStorage.setItem('tsa-groupby', JSON.stringify(state.groupBy)); } catch { /* storage blocked */ }
+  list === 'quests' ? renderQuests() : renderInventory();
+}));
+// Remember which groups are folded while the page is open.
+['#questList', '#qpList'].forEach(sel => $(sel).addEventListener('toggle', e => {
+  const d = e.target;
+  if (!d.matches?.('details.group')) return;
+  state.folded[sel === '#questList' ? 'quests' : 'inv'].set(d.dataset.key, !d.open);
+}, true));
+
+// Short message at the bottom of the screen, with Undo when the action can be undone.
+let toastTimer;
+function toast(text, canUndo = false) {
+  const el = $('#toast');
+  el.innerHTML = `<span>${esc(text)}</span>${canUndo ? '<button class="linkbtn" data-undo>Undo</button>' : ''}<button class="tclose" aria-label="Close">×</button>`;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 8000);
+}
+$('#toast').addEventListener('click', e => {
+  if (e.target.classList.contains('tclose')) $('#toast').hidden = true;
+});
+
 // ---------- inventory ----------
 // Saved in this browser, one inventory per game mode (PvP and PvE stashes are separate).
 const invKey = () => `tsa-inventory-${state.settings.gameMode}`;
@@ -474,6 +567,7 @@ function addRowsToInventory(replace) {
   if (replace) state.inv = {};
   for (const r of rows) { invAdd(state.inv, r.item.id, r.count, r.fir ? r.count : 0); stamp(r.item.id); }
   changed();
+  toast(state.undo.text, true);
   showMsg(`${esc(state.undo.text)} <button class="linkbtn" id="goInv">Open inventory</button>`);
   $('#goInv')?.addEventListener('click', () => document.querySelector('[data-tab=inventory]').click());
 }
@@ -492,6 +586,7 @@ $('#invForm').addEventListener('submit', e => {
   stamp(it.id);
   $('#invItem').value = ''; $('#invCount').value = 1;
   changed();
+  toast(`Added ${n} × ${it.name}.`);
 });
 
 $('#invChips').innerHTML = CATEGORY_FILTERS.map(c => `<button class="chip${c.key === 'all' ? ' on' : ''}" data-key="${c.key}">${esc(c.label)}</button>`).join('');
@@ -536,19 +631,17 @@ $('#invClear').addEventListener('click', () => {
   state.undo = { text: 'Inventory emptied.', before: snapshot() };
   state.inv = {};
   changed();
+  toast(state.undo.text, true);
 });
 
-function undoBar() {
-  if (!state.undo) return '';
-  return `<div class="msg undo">${esc(state.undo.text)} <button class="linkbtn" data-undo>Undo</button></div>`;
-}
-document.querySelector('#tab-inventory').addEventListener('click', e => {
+document.addEventListener('click', e => {
   if (!e.target.matches('[data-undo]') || !state.undo) return;
   const b = state.undo.before;
   state.inv = b.inv;
   state.settings.stationLevels = b.stationLevels;
   state.settings.completedTasks = b.completedTasks;
   state.undo = null;
+  $('#toast').hidden = true;
   saveSettings(); saveInventory();
   if (state.data) renderStations();
   recomputeNeeds(); renderAll();
@@ -565,18 +658,22 @@ $('#buildList').addEventListener('click', e => {
   state.settings.stationLevels[plan.normalizedName] = plan.level;
   saveSettings(); saveInventory();
   renderStations(); recomputeNeeds(); renderAll();
+  toast(state.undo.text, true);
 });
-$('#qpList').addEventListener('click', e => {
-  const b = e.target.closest('[data-handin]');
-  if (!b) return;
-  const plan = questPlan(state.data, state.settings, state.inv).find(p => p.id === b.dataset.handin);
+function handIn(id) {
+  const plan = questPlan(state.data, state.settings, state.inv, { all: true }).find(p => p.id === id);
   if (!plan) return;
-  state.undo = { text: `"${plan.name}" marked done; its items were taken out of your inventory.`, before: snapshot() };
+  state.undo = { text: `"${plan.name}" handed in: marked done and its items taken out of your inventory.`, before: snapshot() };
   useForQuest(state.inv, plan);
   state.settings.completedTasks = [...new Set([...state.settings.completedTasks, plan.id])];
   saveSettings(); saveInventory();
   recomputeNeeds(); renderAll();
-});
+  toast(state.undo.text, true);
+}
+['#qpList', '#questList'].forEach(sel => $(sel).addEventListener('click', e => {
+  const b = e.target.closest('[data-handin]');
+  if (b) handIn(b.dataset.handin);
+}));
 
 const itemIcon = id => {
   const it = state.byId.get(id);
@@ -589,6 +686,7 @@ function renderInventory() {
   const ids = Object.keys(state.inv).filter(id => state.byId.has(id));
   const total = ids.reduce((s, id) => s + state.inv[id].n, 0);
   $('#invTabCount').textContent = ids.length ? ids.length : '';
+  $('#steps').hidden = ids.length > 0;
   if (!state.data) return;
   const s = state.settings;
 
@@ -614,7 +712,7 @@ function renderInventory() {
   $('#invInfo').textContent = ids.length
     ? `${fmt(ids.length)} different items (${fmt(total)} in all), worth about ${rub(worthAll)}. Showing ${fmt(rows.length)}. Saved in this browser for ${s.gameMode === 'pve' ? 'PvE' : 'PvP'}.`
     : 'Your inventory is empty. Scan screenshots on the Scan stash tab and press "Add these to my inventory", or add items here by name.';
-  $('#invList').innerHTML = (state.invView === 'items' ? undoBar() : '') + rows.map(({ id, item, e, v, worth }) => `<div class="invrow" data-id="${esc(id)}">
+  $('#invList').innerHTML = rows.map(({ id, item, e, v, worth }) => `<div class="invrow" data-id="${esc(id)}">
       <img class="ico sm" src="${esc(item.iconLink)}" alt="" loading="lazy">
       <div class="iname"><span>${esc(item.name)}</span><small>${esc(item.shortName)}${v.needs.length ? ` · ${esc(v.reasons[0] || '')}` : ''}</small></div>
       <label class="check">Qty <input type="number" class="cnt" min="0" value="${e.n}"></label>
@@ -631,7 +729,7 @@ function renderInventory() {
   $('#buildInfo').textContent = s.ignoreHideout
     ? 'Your profile says your hideout is done. Untick that in My profile to plan upgrades.'
     : `The next level of each hideout area, checked against your inventory. ${readyB} ready to build. Each upgrade is checked on its own, so two may be counting the same items. Set the levels you've already built in My profile (or press "Mark as built" here). Trader loyalty and skill needs are not checked: confirm those in game.`;
-  $('#buildList').innerHTML = s.ignoreHideout ? '' : (state.invView === 'build' ? undoBar() : '') + plans.map(p => {
+  $('#buildList').innerHTML = s.ignoreHideout ? '' : plans.map(p => {
     const missing = p.items.length - p.itemsMet;
     const status = p.ready ? '<span class="badge b-SELL_FLEA">Ready to build</span>'
       : !p.stationsMet ? '<span class="badge b-NO_VALUE">Build other areas first</span>'
@@ -659,23 +757,8 @@ function renderInventory() {
   if ($('#qpReadyOnly').checked) qplans = qplans.filter(p => p.ready);
   if (qq) qplans = qplans.filter(p => p.name.toLowerCase().includes(qq) || p.parts.some(x => x.ids.some(id => itemName(id).toLowerCase().includes(qq))));
   $('#qpInfo').textContent = `Open quests you hold at least one hand-in item for. ${readyQ} you can fully hand in now. Each quest is checked on its own, so two quests may be counting the same items. "Hand in" marks the quest done and takes the items out of your inventory. Only item hand-ins are checked, not the quest's other steps.`;
-  $('#qpList').innerHTML = (state.invView === 'quests' ? undoBar() : '') + qplans.map(p => {
-    const missing = p.parts.length - p.met;
-    const status = p.ready ? '<span class="badge b-SELL_FLEA">Ready to hand in</span>' : `<span class="badge b-KEEP">Missing ${missing} item${missing > 1 ? 's' : ''}</span>`;
-    return `<div class="plan${p.ready ? ' ready' : ''}">
-      <header><h3>${p.wikiLink ? `<a href="${esc(p.wikiLink)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}</h3>
-        <span class="tag">${esc(p.trader || '')}</span>
-        ${p.minPlayerLevel ? `<span class="tag ${p.levelOk ? '' : 'unmet'}">Lv ${p.minPlayerLevel}</span>` : ''}
-        ${p.kappa ? '<span class="tag kappa">Kappa</span>' : ''}
-        ${status}
-        <button class="btn ${p.ready ? 'primary' : 'ghost'} sm" data-handin="${esc(p.id)}">Hand in</button></header>
-      <div class="bar"><i style="width:${Math.round(p.progress * 100)}%"></i></div>
-      <div class="qitems">${p.parts.map(x => {
-        const name = x.ids.length > 1 ? `${itemName(x.show)} (or ${x.ids.length - 1} other${x.ids.length > 2 ? 's' : ''})` : itemName(x.show);
-        return `<div class="qitem">${itemIcon(x.show)}<span>${esc(name)}</span>${need(x.have, x.need)}${x.fir ? '<span class="tag fir">FIR</span>' : ''}${x.plant ? '<span class="tag">plant</span>' : ''}</div>`;
-      }).join('')}</div>
-    </div>`;
-  }).join('') || (state.invView === 'quests' ? '<p class="hint">Nothing yet. Add items to your inventory to see which quests they cover.</p>' : '');
+  if (qplans.length) renderGroups($('#qpList'), qplans, 'inv', { doneBox: false });
+  else $('#qpList').innerHTML = '<div class="empty">Nothing here yet. Add items to your inventory (scan screenshots or type names) to see which quests they cover.</div>';
 }
 
 // ---------- price list ----------
@@ -753,6 +836,7 @@ function renderQuests() {
   const s = state.settings;
 
   if (view === 'keepList') {
+    $('#questGroupBy').hidden = true;
     const rows = [...state.needs.entries()]
       .map(([id, list]) => ({ item: state.byId.get(id), list, n: totalNeeded(list) }))
       .filter(r => r.item && (!q || r.item.name.toLowerCase().includes(q)))
@@ -766,32 +850,13 @@ function renderQuests() {
     return;
   }
 
-  const tasks = state.data.tasks
-    .filter(t => handIns(t).length)
-    .filter(t => s.faction === 'Any' || !t.factionName || t.factionName === 'Any' || t.factionName === s.faction)
-    .filter(t => !s.kappaOnly || t.kappaRequired)
-    .filter(t => !trader || t.trader?.name === trader)
-    .filter(t => showDone || !done.has(t.id))
-    .filter(t => !q || t.name.toLowerCase().includes(q) || handIns(t).some(o => o.items.some(x => state.byId.get(x.id)?.name.toLowerCase().includes(q))))
-    .sort((a, b) => (a.minPlayerLevel || 0) - (b.minPlayerLevel || 0) || a.name.localeCompare(b.name));
-
-  $('#questCount').textContent = `${tasks.length} quests that need item hand-ins. Tick a quest when it is done so the scanner stops telling you to keep its items.`;
-  $('#questList').innerHTML = tasks.map(t => {
-    const items = handIns(t).map(o => {
-      const its = o.items.map(x => state.byId.get(x.id)).filter(Boolean);
-      const first = its[0];
-      const name = its.length > 1 ? `${its[0].name} (or ${its.length - 1} other${its.length > 2 ? 's' : ''})` : first?.name || 'Unknown item';
-      return `<div class="qitem">${first ? `<img class="ico sm" src="${esc(first.iconLink)}" alt="" loading="lazy">` : ''}<span>${esc(name)}</span><b>x${o.count}</b>${o.foundInRaid ? '<span class="tag fir">FIR</span>' : ''}${o.type === 'plantItem' ? '<span class="tag">plant</span>' : ''}</div>`;
-    }).join('');
-    return `<div class="quest${done.has(t.id) ? ' done' : ''}"><header>
-      <label class="check"><input type="checkbox" class="qdone" data-id="${esc(t.id)}"${done.has(t.id) ? ' checked' : ''}> Done</label>
-      <h3>${t.wikiLink ? `<a href="${esc(t.wikiLink)}" target="_blank" rel="noopener">${esc(t.name)}</a>` : esc(t.name)}</h3>
-      <span class="tag">${esc(t.trader?.name || '')}</span>
-      ${t.minPlayerLevel ? `<span class="tag">Lv ${t.minPlayerLevel}</span>` : ''}
-      ${t.kappaRequired ? '<span class="tag kappa">Kappa</span>' : ''}
-      ${t.factionName && t.factionName !== 'Any' ? `<span class="tag">${esc(t.factionName)}</span>` : ''}
-    </header><div class="qitems">${items}</div></div>`;
-  }).join('');
+  let plans = questPlan(state.data, s, state.inv, { all: true, includeDone: showDone });
+  if (trader) plans = plans.filter(p => p.trader === trader);
+  if (q) plans = plans.filter(p => p.name.toLowerCase().includes(q) || p.parts.some(x => x.ids.some(id => itemName(id).toLowerCase().includes(q))));
+  const ready = plans.filter(p => p.ready && !p.done).length;
+  $('#questGroupBy').hidden = false;
+  $('#questCount').textContent = `${plans.length} quests that need item hand-ins${ready ? `, ${ready} you can hand in now` : ''}. Counts come from your inventory. Tick "Done" for quests you've finished so the scanner stops telling you to keep their items.`;
+  renderGroups($('#questList'), plans, 'quests', { doneBox: true });
 }
 
 $('#questList').addEventListener('change', e => {

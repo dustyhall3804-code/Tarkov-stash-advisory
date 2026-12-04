@@ -64,6 +64,8 @@ main { padding: 18px clamp(14px, 4vw, 40px) 40px; max-width: 1300px; margin: 0 a
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.primary { background: var(--amber); color: #1b1606; border-color: var(--amber); }
 .btn.ghost { background: transparent; }
+.btn.danger { background: transparent; color: var(--bad, #e5484d); border-color: currentColor; margin-left: auto; }
+.btn.danger:hover { background: color-mix(in srgb, var(--bad, #e5484d) 14%, transparent); }
 .linkbtn { background: none; border: 0; color: var(--amber); font: inherit; cursor: pointer; padding: 0; text-decoration: underline; }
 .row { display: flex; flex-wrap: wrap; align-items: center; }
 .gap { gap: 10px; }
@@ -343,3 +345,25 @@ details.group[open] > summary { margin-bottom: 6px; }
   .manual { margin-left: 0; width: 100%; }
   .manual #manualItem { flex: 1; width: auto; }
 }
+
+/* Account (Google sign-in) */
+.account { display: flex; align-items: center; min-height: 32px; }
+.top .status { margin-left: auto; }
+.acct-menu { position: relative; }
+.acct-menu summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 4px 10px 4px 4px; border: 1px solid var(--line, #333); border-radius: 999px; }
+.acct-menu summary::-webkit-details-marker { display: none; }
+.acct-dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 12px; background: var(--amber); color: #111; }
+.acct-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.acct-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 220px; display: grid; gap: 8px; justify-items: start; padding: 12px; border: 1px solid var(--line, #333); border-radius: 10px; background: var(--panel, #1a1a1a); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.acct-who { font-size: 13px; overflow-wrap: anywhere; }
+.acct-status { font-size: 12px; opacity: .75; }
+.danger-text { color: var(--bad); }
+@media (max-width: 600px) { .acct-name { display: none; } .acct-menu summary { padding: 4px; } }
+
+/* picture reader */
+.reader select { margin-left: .4rem; }
+.res .icos { display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.res .ico.crop { border: 1px solid var(--line, #333); background: #111; object-fit: contain; }
+.res.unsure { border-color: var(--amber, #e0a030); }
+.checkme { margin: .3rem 0; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; color: var(--amber, #e0a030); }
+.btn.small { padding: .15rem .55rem; font-size: .85em; }

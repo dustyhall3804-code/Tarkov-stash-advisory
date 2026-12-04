@@ -3,6 +3,11 @@ import {
   dogtagItems, rowCount, mergeShots, shotTotal, whereKey, pendingForInventory, invAdd, invSet, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
 } from './logic.js';
 import { initMaps } from './maps.js';
+import { boot as bootAccount, changed as syncChanged, initAccount } from './account.js';
+import { readPicture, tileCrop, markSeen } from './picreader.js';
+
+// Signed in with Google? Bring this browser up to date with the account before reading storage.
+await bootAccount();
 
 // Prices, quests and hideout data come from this site's own /api/data function, which gets them from
 // tarkov.dev (or its backup files) and keeps the last good copy for when tarkov.dev is down.
@@ -25,6 +30,7 @@ const state = {
   needs: new Map(),
   scanRows: [],
   images: [], // { id, file, url, done }
+  picShots: [], // tiles found by the picture reader, per screenshot, to spot overlapping screenshots
   inv: {},
   invFilter: 'all',
   invView: 'items',
@@ -46,6 +52,7 @@ function loadGroupBy() {
 }
 function saveSettings() {
   try { localStorage.setItem('tsa-settings', JSON.stringify(state.settings)); } catch { /* storage blocked */ }
+  syncChanged();
 }
 
 function setStatus(text, err = false) {
@@ -194,6 +201,17 @@ document.addEventListener('paste', e => {
 });
 $('#addShots').addEventListener('click', () => $('#file').click());
 
+// Which reader: the free picture match (default) or the AI reader.
+let reader = 'picture';
+try { reader = localStorage.getItem('tsa-reader') === 'ai' ? 'ai' : 'picture'; } catch { /* storage blocked */ }
+$('#reader').value = reader;
+$('#reader').addEventListener('change', e => {
+  reader = e.target.value;
+  try { localStorage.setItem('tsa-reader', reader); } catch { /* storage blocked */ }
+  for (const im of state.images) if (im.failed) im.failed = false;
+  renderShots();
+});
+
 const MAX_SHOTS = 30; // more than 20 in a minute hits the scan limit; the page waits and carries on
 const pendingImages = () => state.images.filter(i => !i.done);
 
@@ -248,6 +266,7 @@ $('#clearScan').addEventListener('click', () => {
   state.images.forEach(i => URL.revokeObjectURL(i.url));
   state.images = [];
   state.scanRows = [];
+  state.picShots = [];
   $('#file').value = '';
   showMsg('');
   renderShots();
@@ -329,11 +348,20 @@ $('#analyze').addEventListener('click', async () => {
   for (const [n, im] of todo.entries()) {
     im.busy = true; im.failed = false;
     renderShots();
-    showMsg(`<span class="spinner"></span>Reading screenshot ${todo.length > 1 ? `${n + 1} of ${todo.length}` : ''}… this takes 5 to 20 seconds${todo.length > 1 ? ' each' : ''}.`);
+    const which = todo.length > 1 ? `${n + 1} of ${todo.length}` : '';
     try {
-      const body = await postScanPaced(await shrink(im.file), `screenshot ${n + 1} of ${todo.length}`);
-      addScanned(body.items || [], im.id);
-      found += (body.items || []).length;
+      if (reader === 'picture') {
+        showMsg(`<span class="spinner"></span>Reading screenshot ${which}…${picLoaded ? '' : ' The first time, the page loads pictures of every item (about 6 MB).'}`);
+        const res = await readPicture(im.file);
+        picLoaded = true;
+        if (!res.grid || !res.tiles.length) throw new Error('no stash grid found. The picture reader needs the stash or Item Search view; for gear screens and container windows, switch Reader to the AI reader.');
+        found += addPictureTiles(res, im.id);
+      } else {
+        showMsg(`<span class="spinner"></span>Reading screenshot ${which}… this takes 5 to 20 seconds${todo.length > 1 ? ' each' : ''}.`);
+        const body = await postScanPaced(await shrink(im.file), `screenshot ${n + 1} of ${todo.length}`);
+        addScanned(body.items || [], im.id);
+        found += (body.items || []).length;
+      }
       im.done = true;
     } catch (e) {
       im.failed = true;
@@ -347,11 +375,47 @@ $('#analyze').addEventListener('click', async () => {
   renderShots();
   renderScan();
   const unmatched = state.scanRows.filter(r => !r.item).length;
+  const toCheck = state.scanRows.filter(r => r.unsure).length;
   const parts = [];
-  if (found || !failed.length) parts.push(`Found ${found} item labels.${unmatched ? ` ${unmatched} could not be matched: fix them below or remove them.` : ''} Check the counts; the AI can misread stacks.`);
+  if (reader === 'picture' && (found || !failed.length)) parts.push(`Found ${found} items.${toCheck ? ` ${toCheck} row${toCheck > 1 ? 's need' : ' needs'} a quick check (marked "Check").` : ''}${unmatched ? ` ${unmatched} could not be matched.` : ''}`);
+  else if (found || !failed.length) parts.push(`Found ${found} item labels.${unmatched ? ` ${unmatched} could not be matched: fix them below or remove them.` : ''} Check the counts; the AI can misread stacks.`);
   if (failed.length) parts.push(`Could not read ${failed.length} screenshot${failed.length > 1 ? 's' : ''} (press Analyze to retry): ${esc(failed.join(' · '))}`);
   showMsg(parts.join('<br>'), failed.length > 0);
 });
+
+let picLoaded = false;
+
+// Picture reader results -> rows. Each tile is one item (or one stack). Tiles already seen in an
+// earlier, overlapping screenshot are skipped.
+function addPictureTiles(res, shotId) {
+  const tiles = markSeen(res.tiles, state.picShots.map(s => s.tiles));
+  state.picShots.push({ id: shotId, tiles });
+  const tags = dogtagItems(state.data.items);
+  const resolve = (canon, text) => {
+    if (canon.startsWith('tag:')) {
+      const name = canon.slice(4).toLowerCase();
+      return name === 'dogtag bear' ? tags.bear : name === 'dogtag usec' ? tags.usec : state.byName.get(name) || null;
+    }
+    return state.byId.get(canon) || null;
+  };
+  let n = 0;
+  for (const t of tiles) {
+    if (t.seen) continue;
+    n++;
+    const item = resolve(t.canon, t.text);
+    const alts = t.alts.map(x => resolve(x.canon, x.text)).filter(x => x && x.id !== item?.id);
+    const unsure = !t.sure || !item;
+    // Prestige BEAR and USEC tags look the same: each one gets its own row (its picture shows the nickname).
+    const solo = unsure && t.canon.startsWith('tag:');
+    addRow({ solo,
+      label: t.text, guess: '', shots: { [shotId]: { [`pic ${shotId}`]: t.count || 1 } }, fir: t.fir, item, score: t.score,
+      how: 'picture', pic: true, unsure, alts, crop: tileCrop(res.bitmap, res.grid, t), levels: t.level != null ? [t.level] : [],
+      cut: t.cut,
+    });
+  }
+  renderScan();
+  return n;
+}
 
 function addScanned(list, shotId) {
   for (const x of list) {
@@ -363,11 +427,15 @@ function addScanned(list, shotId) {
 
 // Same item seen again (another screenshot, or typed in): one row, with a count per screenshot.
 function addRow(row) {
-  const same = row.item && state.scanRows.find(r => r.item?.id === row.item.id);
+  const same = row.item && !row.solo && state.scanRows.find(r => !r.solo && r.item?.id === row.item.id && (!row.pic || (!!r.fir === !!row.fir && !!r.unsure === !!row.unsure)));
   if (same) {
     same.shots = mergeShots(same.shots, row.shots);
     same.fir = same.fir || row.fir;
     same.manual = null;
+    if (row.levels?.length) same.levels = [...(same.levels || []), ...row.levels];
+    if (row.alts?.length) same.alts = [...new Map([...(same.alts || []), ...row.alts].map(x => [x.id, x])).values()];
+    same.cut = same.cut || row.cut;
+    same.crop ||= row.crop;
   } else {
     state.scanRows.push({ id: crypto.randomUUID?.() || String(Math.random()), manual: null, added: 0, ...row });
   }
@@ -381,6 +449,7 @@ $('#overlap').checked = overlap;
 $('#overlap').addEventListener('change', e => {
   overlap = e.target.checked;
   try { localStorage.setItem('tsa-overlap', overlap ? '1' : '0'); } catch { /* storage blocked */ }
+  syncChanged();
   syncCounts();
   renderScan();
 });
@@ -421,7 +490,7 @@ function renderScan() {
   const anyAdded = state.scanRows.some(r => r.added);
   $('#invAddScan').disabled = !pending;
   $('#invAddScan').textContent = !pending ? 'All added to my inventory' : anyAdded ? `Add the ${pending} new or changed item${pending > 1 ? 's' : ''}` : 'Add these to my inventory';
-  $('#overlapBox').hidden = state.images.filter(i => i.done).length < 2;
+  $('#overlapBox').hidden = state.images.filter(i => i.done).length < 2 || !state.scanRows.some(r => !r.pic);
   if (!state.scanRows.length || !state.data) { box.innerHTML = ''; sum.hidden = true; return; }
   const rows = state.scanRows.map(r => ({ r, v: r.item ? verdictFor(r.item, r.count, { fir: r.fir }) : null }));
   rows.sort((a, b) => (a.v ? ORDER[a.v.verdict] ?? 5 : -1) - (b.v ? ORDER[b.v.verdict] ?? 5 : -1) || (b.v?.value || 0) - (a.v?.value || 0));
@@ -441,7 +510,11 @@ function renderScan() {
     <div class="stat"><b>${fleaN}</b><span>Sell on flea</span></div>
     <div class="stat"><b>${traderN}</b><span>Sell to traders</span></div>`;
 
-  box.innerHTML = rows.map(({ r, v }) => {
+  const soloTags = state.scanRows.filter(r => r.solo && r.unsure).length;
+  const bulk = soloTags > 1 ? `<div class="bulk checkme"><b>${soloTags} prestige dog tags</b> look the same for BEAR and USEC.
+      <button class="btn small" type="button" data-bulk="bear">All are BEAR</button>
+      <button class="btn small" type="button" data-bulk="usec">All are USEC</button> or set each one below.</div>` : '';
+  box.innerHTML = bulk + rows.map(({ r, v }) => {
     if (!r.item) {
       return `<div class="res unmatched" data-id="${esc(r.id)}">
         <div class="ico"></div>
@@ -459,11 +532,17 @@ function renderScan() {
       : `${p.trader ? `${esc(p.trader.name)} ${rub(p.trader.price)}` : 'No buyer'}`;
     const lowConf = r.how === 'fuzzy' ? ` · <span class="down">fuzzy match ${Math.round(r.score * 100)}%, check it</span>`
       : r.how === 'guess' ? ` · <span class="down">the tile text did not match this item, the AI guessed it: check it</span>` : '';
-    return `<div class="res" data-id="${esc(r.id)}">
-      <img class="ico" src="${esc(it.iconLink)}" alt="" loading="lazy">
+    const readAs = r.pic ? `Matched by picture${r.label ? ` and label "${esc(r.label)}"` : ''}` : `Read as "${esc(r.label)}"`;
+    const levels = r.levels?.length ? ` · level${r.levels.length > 1 ? 's' : ''} ${r.levels.slice().sort((x, y) => y - x).join(', ')}` : '';
+    const check = r.unsure ? `<div class="checkme"><b>Check:</b> ${r.cut ? 'partly outside the screenshot. ' : ''}is this right?
+        <button class="btn small ok" type="button">Yes</button>
+        ${(r.alts || []).map(x => `<button class="btn small pick" type="button" data-pick="${esc(x.id)}">No, it's ${esc(x.name)}</button>`).join(' ')}</div>` : '';
+    return `<div class="res${r.unsure ? ' unsure' : ''}" data-id="${esc(r.id)}">
+      <div class="icos">${r.crop ? `<img class="ico crop" src="${esc(r.crop)}" alt="" title="From your screenshot">` : ''}<img class="ico" src="${esc(it.iconLink)}" alt="" loading="lazy"></div>
       <div>
         <h3>${esc(it.name)}</h3>
-        <div class="read">Read as "${esc(r.label)}"${r.fir ? ' · FIR' : ''}${lowConf} · ${slots(it)} slot${slots(it) > 1 ? 's' : ''} · ${priceLine}${r.added ? ` · <span class="up">${r.added === r.count ? 'in your inventory' : `${r.added} in your inventory`}</span>` : ''}${shotBreakdown(r)}</div>
+        ${check}
+        <div class="read">${readAs}${r.fir ? ' · FIR' : ''}${levels}${lowConf} · ${slots(it)} slot${slots(it) > 1 ? 's' : ''} · ${priceLine}${r.added ? ` · <span class="up">${r.added === r.count ? 'in your inventory' : `${r.added} in your inventory`}</span>` : ''}${shotBreakdown(r)}</div>
         <ul>${v.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
         <div class="ctl">
           <label class="check">Qty <input type="number" class="cnt" min="1" value="${r.count}"></label>
@@ -500,10 +579,41 @@ $('#results').addEventListener('change', e => {
       state.scanRows = state.scanRows.filter(r => r !== row);
       syncCounts();
     } else {
-      row.item = it; row.score = 1; row.how = 'manual';
+      row.item = it; row.score = 1; row.how = 'manual'; row.unsure = false;
     }
   }
   renderScan();
+});
+
+// "Check" rows from the picture reader: confirm, or pick the other likely item.
+function settle(row, item) {
+  row.item = item; row.unsure = false; row.alts = []; row.solo = false;
+  const other = state.scanRows.find(r => r !== row && r.item?.id === item.id && !r.unsure && (!row.pic || !!r.fir === !!row.fir));
+  if (other) {
+    const typed = other.manual != null || row.manual != null;
+    const total = other.count + row.count;
+    other.shots = mergeShots(other.shots, row.shots);
+    other.manual = typed ? total : null;
+    other.added = (other.added || 0) + (row.added || 0);
+    other.levels = [...(other.levels || []), ...(row.levels || [])];
+    state.scanRows = state.scanRows.filter(r => r !== row);
+  }
+  syncCounts();
+  renderScan();
+}
+$('#results').addEventListener('click', e => {
+  const bulk = e.target.closest('[data-bulk]');
+  if (bulk) {
+    const tag = dogtagItems(state.data.items)[bulk.dataset.bulk];
+    if (tag) for (const r of state.scanRows.filter(x => x.solo && x.unsure)) settle(r, tag);
+    return;
+  }
+  const btn = e.target.closest('.ok, .pick');
+  if (!btn) return;
+  const row = state.scanRows.find(r => r.id === btn.closest('.res').dataset.id);
+  if (!row) return;
+  const item = btn.classList.contains('pick') ? state.byId.get(btn.dataset.pick) : row.item;
+  if (item) settle(row, item);
 });
 $('#results').addEventListener('click', e => {
   if (!e.target.classList.contains('x')) return;
@@ -577,6 +687,7 @@ document.querySelectorAll('.groupby').forEach(bar => bar.addEventListener('click
   state.groupBy[list] = b.dataset.group;
   state.folded[list].clear();
   try { localStorage.setItem('tsa-groupby', JSON.stringify(state.groupBy)); } catch { /* storage blocked */ }
+  syncChanged();
   list === 'quests' ? renderQuests() : renderInventory();
 }));
 // Remember which groups are folded while the page is open.
@@ -610,6 +721,7 @@ function loadInventory() {
 }
 function saveInventory() {
   try { localStorage.setItem(invKey(), JSON.stringify(state.inv)); } catch { /* storage blocked */ }
+  syncChanged();
 }
 const stamp = id => { if (state.inv[id]) state.inv[id].t = Date.now(); };
 const snapshot = () => ({ inv: JSON.parse(JSON.stringify(state.inv)), stationLevels: { ...state.settings.stationLevels }, completedTasks: [...state.settings.completedTasks] });
@@ -696,9 +808,12 @@ $('#invList').addEventListener('click', e => {
   changed();
 });
 $('#invClear').addEventListener('click', () => {
-  if (!window.confirm('Remove every item from your inventory?')) return;
-  state.undo = { text: 'Inventory emptied.', before: snapshot() };
+  const n = Object.keys(state.inv).length;
+  if (!n || !window.confirm(`Delete all ${n} item${n > 1 ? 's' : ''} from your ${state.settings.gameMode === 'pve' ? 'PvE' : 'PvP'} inventory? You can undo this right after.`)) return;
+  // Scanned rows can be added again afterwards.
+  state.undo = { text: 'Inventory deleted.', before: snapshot(), rows: state.scanRows.map(r => [r, r.added]) };
   state.inv = {};
+  for (const r of state.scanRows) r.added = 0;
   changed();
   toast(state.undo.text, true);
 });
@@ -780,7 +895,7 @@ function renderInventory() {
   rows.sort(by);
   $('#invClear').hidden = !ids.length;
   $('#invInfo').textContent = ids.length
-    ? `${fmt(ids.length)} different items (${fmt(total)} in all), worth about ${rub(worthAll)}. Showing ${fmt(rows.length)}. Saved in this browser for ${s.gameMode === 'pve' ? 'PvE' : 'PvP'}.`
+    ? `${fmt(ids.length)} different items (${fmt(total)} in all), worth about ${rub(worthAll)}. Showing ${fmt(rows.length)}. Saved for ${s.gameMode === 'pve' ? 'PvE' : 'PvP'} in this browser${document.querySelector('.acct-menu') ? ' and your account' : ''}.`
     : 'Your inventory is empty. Scan screenshots on the Scan stash tab and press "Add these to my inventory", or add items here by name.';
   $('#invList').innerHTML = rows.map(({ id, item, e, v, worth }) => `<div class="invrow" data-id="${esc(id)}">
       <img class="ico sm" src="${esc(item.iconLink)}" alt="" loading="lazy">
@@ -987,3 +1102,5 @@ function bindSettings() {
 
 bindSettings();
 loadData();
+
+initAccount();

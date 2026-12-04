@@ -5,7 +5,7 @@ Screenshot your Escape from Tarkov stash, get a keep / sell-to-flea / sell-to-tr
 - **Prices, quests and hideout needs** come from the free tarkov.dev data through this site's `/api/data` function (refreshed every 15 min). Nothing to update after a wipe or season reset.
   - If the tarkov.dev API is down, the function reads tarkov.dev's backup data files (json.tarkov.dev) instead.
   - If both are down, it serves the last prices that worked (saved in Netlify Blobs, kept across redeploys) and the page says how old they are. Each browser also keeps its own last copy.
-- **Screenshot reading** goes through a Netlify Function that calls Google Gemini. Your API key stays on the server.
+- **Screenshot reading is free by default**: the picture reader runs in the browser (see below). The optional AI reader goes through a Netlify Function that calls Google Gemini; your API key stays on the server.
 - **Per-person progress** (level, faction, finished quests, hideout levels, PvP/PvE) is saved in each friend's own browser.
 
 ## Deploy (about 10 minutes)
@@ -14,12 +14,29 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 
 1. Create a new GitHub repo and push this folder to it.
 2. In Netlify: **Add new site > Import an existing project**, pick the repo. Leave build command empty. Publish directory and functions folder are read from `netlify.toml`.
-3. Get a Gemini key at https://aistudio.google.com/apikey
+3. Optional, only for the AI reader: get a Gemini key at https://aistudio.google.com/apikey
 4. In Netlify: **Site configuration > Environment variables**, add `GEMINI_API_KEY` = your key. Optional: `GEMINI_MODEL` to force a model. By default it tries `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-flash-latest`, `gemini-3.5-flash-lite` and `gemini-flash-lite-latest`; if Google has retired all of those, it asks Google which Flash models your key can use and tries the newest.
 5. Recommended: also add `SCAN_PASSCODE` = any word you pick. Friends get asked for it the first time they scan, and their browser remembers it. Without it, anyone who finds the URL can spend your Gemini quota.
 6. Redeploy. Send your friends the URL (and the passcode).
 
+## Picture reader (free, default)
+
+Like RatScanner, but for the whole screen at once: it finds the stash grid, then compares every tile with
+pictures of all ~5,500 items and reads the name label letter by letter.
+
+- Works on the stash and the in-game **Item Search** view (one page per screenshot), at any resolution. English game client.
+- Reads stack counts (bottom right), the Found-in-Raid checkmark, and dog tag levels (bottom left). Numbers with a "/" (rounds, uses, durability) are not stacks.
+- Modded guns are named by their label (the picture only sets their size). Presets count as the gun.
+- Prestige BEAR and USEC dog tags look the same, so those come up as "Check" rows with **All are BEAR / All are USEC** buttons, or one by one (each row shows the tag, nickname included).
+- Rows it is not sure about are marked **Check** with a "Yes" button and the likely alternatives.
+- Overlapping screenshots of a scrolled stash are spotted (same block of items in the same layout) and counted once; search pages are added together.
+- Gear screens and container windows need the AI reader (pick it under **Reader**).
+- Everything runs in the browser in a worker: about 1 s per screenshot. The first time, the page downloads the picture database (`public/scan/`, about 6 MB), then the browser caches it.
+
+After a Tarkov patch adds items, rebuild the database: `npm install --no-save sharp` then `node scripts/build-scan-db.mjs` (downloads the item pictures from tarkov.dev into `.scan-cache/`), then bump `V` in `public/scanworker.js` and redeploy.
+
 ## Inventory tab
+- **Delete all** (top right of My items) empties the inventory for the current game mode. It asks first and can be undone from the message that appears.
 
 - Scan up to 30 screenshots at once (the best source is the in-game stash search, which lays every item out instead of hiding them in containers), then press **Add these to my inventory** (or **Replace my inventory with these** after scanning your whole stash). You can also add items by name and change counts by hand.
 - Each item keeps a total count and how many are Found in Raid, so FIR-only hand-ins are checked properly.
@@ -33,6 +50,20 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 - Both quest lists (here and on the Quest items tab) can be grouped by how close you are, trader, map or level. Long groups start folded; click a heading to open it.
 - "Mark as built" and "Hand in" update your profile and take the used items out of your inventory. Both have Undo.
 - Saved in each person's browser, one inventory for PvP and one for PvE.
+
+## Sign in with Google (optional)
+
+Lets people save their inventories, settings and quest/hideout progress to their Google account, so it follows them to any device. Without this set up, the sign-in button stays hidden and everything is saved in the browser only.
+
+1. Go to console.cloud.google.com and create a project (any name).
+2. **APIs & Services → OAuth consent screen**: choose **External**, fill in the app name and your support email, and save. The only scopes used are the basic ones (name and email), which need no Google review.
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**: type **Web application**. Under **Authorized JavaScript origins** add your site's address, for example `https://your-site.netlify.app` (and your custom domain if you have one). Create it and copy the **Client ID**.
+4. In Netlify: **Site configuration → Environment variables**, add:
+   - `GOOGLE_CLIENT_ID`: the Client ID from step 3
+   - `SESSION_SECRET`: any long random string (at least 16 characters; a password generator works). It signs the sign-in cookie; changing it signs everyone out.
+5. Redeploy (Deploys → Trigger deploy).
+
+How it works: Google's button gives the page a signed ID token; `/api/account/login` checks it with Google, then sets a 30-day sign-in cookie. Saved data is kept in Netlify Blobs (store `accounts`), one entry per Google account. People can sign out or delete their saved data from the menu under their name. If you open the site to the public, add a short privacy page saying you store the player's name, email and app data, and nothing else.
 
 ## Maps tab
 
@@ -58,4 +89,4 @@ Netlify's drag-and-drop deploy does NOT run functions, so use Git:
 
 ## Tests
 
-`npm test` runs the decision logic tests, the inventory tests, the scan function tests (with a fake Gemini) and the data function tests (with a small fake tarkov.dev dataset). No key or network needed.
+`npm test` runs the decision logic tests, the inventory tests, the scan function tests (with a fake Gemini), the data function tests (with a small fake tarkov.dev dataset), the sign-in tests and the picture reader tests. No key or network needed.

@@ -20,6 +20,7 @@
       </div>
     </div>
     <div class="status" id="status" role="status">Loading prices…</div>
+    <div class="account" id="account" hidden></div>
   </header>
 
   <nav class="tabs" role="tablist">
@@ -44,7 +45,7 @@
         <div class="drop-inner" id="dropInner">
           <strong>Drop stash screenshots here</strong>
           <span>or <button class="linkbtn" id="pick">choose files</button>, or press <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste</span>
-          <small>Add up to 30 at once. Best: use the in-game stash search so every item is laid out, and scroll a full page each time. Your equipped gear on the left is ignored. Keep item labels readable.</small>
+          <small>Add up to 30 at once. Best: the in-game Item Search view (every item laid out, one page per screenshot) or your stash scrolled a page at a time. Full-size screenshots, English game client.</small>
         </div>
         <div class="shots" id="shots" hidden></div>
       </div>
@@ -52,6 +53,11 @@
         <button class="btn primary" id="analyze" disabled>Analyze screenshot</button>
         <button class="btn ghost" id="addShots" hidden>Add more</button>
         <button class="btn ghost" id="clearScan" hidden>Clear</button>
+        <label class="check reader" title="Picture match is free and runs in your browser. The AI reader sends the screenshot to Google Gemini (needs to be set up on the site) and also reads gear screens and container windows.">Reader
+          <select id="reader">
+            <option value="picture">Picture match (free, in your browser)</option>
+            <option value="ai">AI reader (Gemini)</option>
+          </select></label>
         <label class="check overlap" id="overlapBox" hidden title="On: a window that shows up in two screenshots is counted once. Turn off only if every screenshot shows different items."><input type="checkbox" id="overlap"> Same window or stash panel in several screenshots: count it once</label>
         <form class="manual" id="manualForm" autocomplete="off">
           <input list="itemNames" id="manualItem" placeholder="Add an item by name…" aria-label="Add item manually">
@@ -98,11 +104,11 @@
             <option value="name">Name A to Z</option>
             <option value="recent">Recently added</option>
           </select>
+          <button class="btn danger" id="invClear" type="button" hidden>Delete all</button>
         </div>
         <div class="chips" id="invChips"></div>
         <p class="hint" id="invInfo"></p>
         <div id="invList" class="inv-list"></div>
-        <div class="row gap"><button class="btn ghost" id="invClear" hidden>Empty my inventory</button></div>
       </div>
 
       <div class="invview" id="inv-build" hidden>

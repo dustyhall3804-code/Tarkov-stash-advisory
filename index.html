@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stash Advisor · Tarkov keep or sell</title>
+  <meta name="description" content="Screenshot your Escape from Tarkov stash and get keep or sell calls from live tarkov.dev prices and quest needs.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>Stash Advisor</h1>
+        <p class="sub">Keep or sell, from live prices and quest needs</p>
+      </div>
+    </div>
+    <div class="status" id="status" role="status">Loading prices…</div>
+    <div class="account" id="account" hidden></div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" class="tab active" data-tab="scan" aria-selected="true">Scan stash</button>
+    <button role="tab" class="tab" data-tab="inventory" aria-selected="false">Inventory <span class="count" id="invTabCount"></span></button>
+    <button role="tab" class="tab" data-tab="prices" aria-selected="false">Price list</button>
+    <button role="tab" class="tab" data-tab="quests" aria-selected="false">Quest items</button>
+    <button role="tab" class="tab" data-tab="maps" aria-selected="false">Maps</button>
+    <button role="tab" class="tab" data-tab="settings" aria-selected="false">My profile</button>
+  </nav>
+
+  <main>
+    <!-- SCAN -->
+    <section class="panel active" id="tab-scan">
+      <ol class="steps" id="steps">
+        <li><b>Scan</b><span>Drop screenshots of your stash below and press Analyze.</span></li>
+        <li><b>Save</b><span>Press "Add these to my inventory" under the results.</span></li>
+        <li><b>Plan</b><span>Open Inventory to see what you can build and which quests you can hand in.</span></li>
+      </ol>
+      <div class="drop" id="drop" tabindex="0">
+        <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+        <div class="drop-inner" id="dropInner">
+          <strong>Drop stash screenshots here</strong>
+          <span>or <button class="linkbtn" id="pick">choose files</button>, or press <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste</span>
+          <small>Add up to 30 at once. Best: the in-game Item Search view (every item laid out, one page per screenshot) or your stash scrolled a page at a time. Full-size screenshots, English game client.</small>
+        </div>
+        <div class="shots" id="shots" hidden></div>
+      </div>
+      <div class="row gap">
+        <button class="btn primary" id="analyze" disabled>Analyze screenshot</button>
+        <button class="btn ghost" id="addShots" hidden>Add more</button>
+        <button class="btn ghost" id="clearScan" hidden>Clear</button>
+        <label class="check reader" title="Picture match is free and runs in your browser. The AI reader sends the screenshot to Google Gemini (needs to be set up on the site) and also reads gear screens and container windows.">Reader
+          <select id="reader">
+            <option value="picture">Picture match (free, in your browser)</option>
+            <option value="ai">AI reader (Gemini)</option>
+          </select></label>
+        <span class="learned" id="learned" hidden></span>
+        <label class="check overlaylink" id="overlayLink" title="For the free Windows overlay app (tarkov-stash-overlay): press its hotkey in game and the screenshot is read here straight away. Your browser may ask once to let this page reach apps on this device."><input type="checkbox" id="overlayOn"> Overlay app <span class="learned" id="overlayState"></span></label>
+        <label class="check overlap" id="overlapBox" hidden title="On: a window that shows up in two screenshots is counted once. Turn off only if every screenshot shows different items."><input type="checkbox" id="overlap"> Same window or stash panel in several screenshots: count it once</label>
+        <form class="manual" id="manualForm" autocomplete="off">
+          <input list="itemNames" id="manualItem" placeholder="Add an item by name…" aria-label="Add item manually">
+          <input type="number" id="manualCount" min="1" value="1" aria-label="Count">
+          <button class="btn" type="submit">Add</button>
+        </form>
+      </div>
+      <div id="scanMsg" class="msg" hidden></div>
+      <div id="summary" class="summary" hidden></div>
+      <div class="row gap toinv" id="toInv" hidden>
+        <button class="btn primary" id="invAddScan">Add these to my inventory</button>
+        <button class="btn" id="invReplaceScan">Replace my inventory with these</button>
+        <span class="hint">Use "replace" after scanning your whole stash. You see what changes first.</span>
+      </div>
+      <div id="replaceDiff" class="replacediff" hidden></div>
+      <div id="results" class="results"></div>
+    </section>
+
+    <!-- INVENTORY -->
+    <section class="panel" id="tab-inventory">
+      <div class="seg" role="tablist" aria-label="Inventory view">
+        <button class="segbtn on" data-view="items">My items</button>
+        <button class="segbtn" data-view="build">What I can build <span class="count" id="buildCount"></span></button>
+        <button class="segbtn" data-view="quests">Quests I can hand in <span class="count" id="questReadyCount"></span></button>
+      </div>
+
+      <div class="invview" id="inv-items">
+        <form class="manual inv-add" id="invForm" autocomplete="off">
+          <input list="itemNames" id="invItem" placeholder="Add an item by name…" aria-label="Item to add">
+          <input type="number" id="invCount" min="1" value="1" aria-label="Count">
+          <label class="check"><input type="checkbox" id="invFir"> Found in raid</label>
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <div class="controls">
+          <input type="search" id="invSearch" placeholder="Search my items…" aria-label="Search my items">
+          <select id="invShow" aria-label="Show">
+            <option value="all">All items</option>
+            <option value="needed">Needed for quests / hideout</option>
+            <option value="sell">Safe to sell</option>
+            <option value="fir">Found in raid only</option>
+          </select>
+          <select id="invSort" aria-label="Sort by">
+            <option value="value">Highest total value</option>
+            <option value="count">Most copies</option>
+            <option value="name">Name A to Z</option>
+            <option value="recent">Recently added</option>
+          </select>
+          <button class="btn danger" id="invClear" type="button" hidden>Delete all</button>
+        </div>
+        <div class="chips" id="invChips"></div>
+        <p class="hint" id="invInfo"></p>
+        <div id="invList" class="inv-list"></div>
+      </div>
+
+      <div class="invview" id="inv-build" hidden>
+        <p class="hint" id="buildInfo"></p>
+        <div id="buildList" class="plan-list"></div>
+      </div>
+
+      <div class="invview" id="inv-quests" hidden>
+        <div class="controls">
+          <input type="search" id="qpSearch" placeholder="Search quests…" aria-label="Search quests">
+          <label class="check"><input type="checkbox" id="qpReadyOnly"> Only ones I can hand in now</label>
+        </div>
+        <div class="groupby" data-list="inv" id="invGroupBy"></div>
+        <p class="hint" id="qpInfo"></p>
+        <div id="qpList" class="plan-list"></div>
+      </div>
+    </section>
+
+    <!-- PRICES -->
+    <section class="panel" id="tab-prices">
+      <div class="controls">
+        <input type="search" id="priceSearch" placeholder="Search items…" aria-label="Search items">
+        <select id="priceSort" aria-label="Sort by">
+          <option value="listing">Highest flea price</option>
+          <option value="perSlot">Highest value per slot</option>
+          <option value="trader">Highest trader price</option>
+          <option value="change">Biggest 48h price rise</option>
+          <option value="name">Name A to Z</option>
+        </select>
+      </div>
+      <div class="chips" id="priceChips"></div>
+      <p class="hint" id="priceCount"></p>
+      <div class="table-wrap">
+        <table class="grid" id="priceTable">
+          <thead><tr>
+            <th>Item</th><th class="num">Slots</th><th class="num">Flea price</th><th class="num">Flea net</th>
+            <th class="num">Per slot</th><th>Best trader</th><th>Call</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <button class="btn ghost more" id="priceMore" hidden>Show more</button>
+    </section>
+
+    <!-- QUESTS -->
+    <section class="panel" id="tab-quests">
+      <div class="controls">
+        <input type="search" id="questSearch" placeholder="Search quests or items…" aria-label="Search quests">
+        <select id="questTrader" aria-label="Trader"><option value="">All traders</option></select>
+        <select id="questView" aria-label="View">
+          <option value="byQuest">By quest</option>
+          <option value="keepList">Keep list (all remaining hand-ins)</option>
+        </select>
+        <label class="check"><input type="checkbox" id="showDone"> Show completed</label>
+      </div>
+      <div class="groupby" data-list="quests" id="questGroupBy"></div>
+      <p class="hint" id="questCount"></p>
+      <div id="questList" class="quest-list"></div>
+    </section>
+
+    <!-- MAPS -->
+    <section class="panel" id="tab-maps">
+      <div class="chips" id="mapChips" role="tablist" aria-label="Choose a map"></div>
+      <div class="map-layout">
+        <div class="viewer" id="viewer" tabindex="0" aria-label="Map. Scroll or pinch to zoom, drag to move, plus and minus keys to zoom, 0 to fit.">
+          <img id="mapImg" alt="" draggable="false">
+          <div class="viewer-loading" id="mapLoading">Loading map…</div>
+          <div class="viewer-ctl">
+            <button class="vbtn" id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+            <button class="vbtn" id="zoomOut" title="Zoom out" aria-label="Zoom out">&minus;</button>
+            <button class="vbtn" id="zoomReset" title="Fit to screen" aria-label="Fit to screen">&#x2922;</button>
+            <button class="vbtn" id="zoomFull" title="Full screen" aria-label="Full screen">&#x26F6;</button>
+          </div>
+          <div class="viewer-hint">Scroll or pinch to zoom · drag to move · double-click to zoom in</div>
+        </div>
+        <aside class="map-info" id="mapInfo"></aside>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="panel" id="tab-settings">
+      <div class="settings">
+        <fieldset>
+          <legend>Profile</legend>
+          <label>Game mode
+            <select id="setMode"><option value="regular">PvP</option><option value="pve">PvE</option></select>
+          </label>
+          <label>PMC level <input type="number" id="setLevel" min="1" max="79"></label>
+          <label>Faction
+            <select id="setFaction"><option>Any</option><option>BEAR</option><option>USEC</option></select>
+          </label>
+          <label class="check"><input type="checkbox" id="setIntel"> Intel Center level 3 (lower flea fees)</label>
+          <label>Hideout Management skill <input type="number" id="setHM" min="0" max="51"></label>
+          <label class="check"><input type="checkbox" id="setKappa"> Only count Kappa-required quests</label>
+          <label class="check"><input type="checkbox" id="setNoHideout"> My hideout is done (ignore hideout needs)</label>
+        </fieldset>
+        <fieldset>
+          <legend>Hideout levels built</legend>
+          <div id="stations" class="stations"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Data</legend>
+          <p class="hint" id="dataInfo"></p>
+          <div class="row gap">
+            <button class="btn" id="refresh">Refresh prices now</button>
+            <button class="btn ghost" id="resetQuests">Clear completed quests</button>
+          </div>
+          <p class="hint">Everything here is saved in this browser only. Prices and quests come live from the free <a href="https://tarkov.dev" target="_blank" rel="noopener">tarkov.dev</a> API.</p>
+        </fieldset>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <datalist id="itemNames"></datalist>
+  <footer class="foot">Fan-made tool. Not affiliated with Battlestate Games. Prices are estimates; check the flea before you list.</footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

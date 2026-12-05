@@ -1,0 +1,4 @@
+.scan-cache/
+node_modules/
+overlay/node_modules/
+overlay/dist/

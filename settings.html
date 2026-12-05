@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Tarkov Stash Overlay</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<h1>Tarkov Stash Overlay</h1>
+<p class="sub">Keep or sell, right on top of the game.</p>
+<p id="status" class="status"></p>
+<form id="form">
+  <label>Your Stash Advisor site address
+    <input id="siteUrl" placeholder="https://your-site.netlify.app" required spellcheck="false">
+  </label>
+  <div class="two">
+    <label>Check the item under the mouse
+      <input id="itemKey" placeholder="F7" spellcheck="false" class="key">
+    </label>
+    <label>Badges on the whole screen
+      <input id="screenKey" placeholder="F8" spellcheck="false" class="key">
+    </label>
+  </div>
+  <small class="hint">Click a box, then press the key you want (F1 to F12, or with Ctrl / Alt / Shift), or click the middle or a side mouse button in it (Mouse3 = middle, Mouse4 = back, Mouse5 = forward).</small>
+  <div class="profile">
+    <b>Your profile</b> (level, quests, hideout, inventory) decides what to keep.
+    <div id="profile"></div>
+    <label class="inline" id="modeRow">Game mode
+      <select id="gameMode"><option value="regular">PvP</option><option value="pve">PvE</option></select>
+    </label>
+  </div>
+  <label class="check"><input type="checkbox" id="sendToSite"> Also send the whole-screen screenshots to the website, to add the items to your inventory there</label>
+  <label class="check"><input type="checkbox" id="keepCopies"> Save each whole-screen screenshot in <span id="copiesDir"></span></label>
+  <label class="check"><input type="checkbox" id="startWithWindows"> Start with Windows</label>
+  <p id="msg" class="msg" hidden></p>
+  <div class="row"><button type="submit" class="primary">Save</button><button type="button" id="openSite">Open the site</button></div>
+</form>
+<details>
+  <summary>How to use it</summary>
+  <ol>
+    <li>Set Tarkov to <b>Borderless</b> (Settings &gt; Graphics &gt; Screen mode). Full screen screenshots come out black.</li>
+    <li>Point at an item (stash, container, backpack, trader screen) and press the item key: a box next to it says keep or sell, where, for how much, and what needs it. Move the mouse away and it goes.</li>
+    <li>Press the screen key in your stash: every item gets a badge. Green = sell on flea, yellow = sell to that trader, blue = keep, orange = not sure (point at it and press the item key). Press again to hide.</li>
+    <li>To copy your profile: open your site in your browser, Scan tab, tick <b>Overlay app</b>. Your browser may ask once to let the page reach apps on this device: allow it.</li>
+  </ol>
+  <p>This app only takes screenshots and reads them itself. It never reads or changes the game's memory or files. It loads prices and item pictures from your site; your profile comes from your browser over this computer only (port <span id="port"></span>).</p>
+</details>
+<script src="settings.js"></script>
+</body>
+</html>

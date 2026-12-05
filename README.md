@@ -28,7 +28,7 @@ pictures of all ~5,500 items and reads the name label letter by letter.
 - Reads stack counts (bottom right), the Found-in-Raid checkmark, and dog tag levels (bottom left). Numbers with a "/" (rounds, uses, durability) are not stacks.
 - Modded guns are named by their label (the picture only sets their size). Presets count as the gun.
 - Prestige BEAR and USEC dog tags look the same, so those come up as "Check" rows with **All are BEAR / All are USEC** buttons, or one by one (each row shows the tag, nickname included).
-- Rows it is not sure about are marked **Check** with a "Yes" button and the likely alternatives.
+- Rows it is not sure about are marked **Check** with a "Yes" button and the likely alternatives, but only when it matters: if the look-alikes would all get the same call (same trader, similar money), it just takes the best match.
 - Overlapping screenshots of a scrolled stash are spotted (same block of items in the same layout) and counted once; search pages are added together.
 - Gear screens and container windows need the AI reader (pick it under **Reader**).
 - Everything runs in the browser in a worker: about 1 s per screenshot. The first time, the page downloads the picture database (`public/scan/`, about 6 MB), then the browser caches it.
@@ -37,9 +37,12 @@ pictures of all ~5,500 items and reads the name label letter by letter.
 
 ## Overlay app (Windows, free)
 
-`overlay/` holds a small tray app: press **F8** in your stash and the screenshot goes straight to this page (open in your normal browser), is read, and the result pops up over the game. It only takes screenshots (never reads game memory), and the screenshot only travels on your own computer (`ws://127.0.0.1:47615`), to the site address you set. Tick **Overlay app** on the Scan tab to connect. Setup and building a single `.exe`: see `overlay/README.md`.
+`overlay/` holds a tray app that gives the keep / sell call on top of the game:
 
-After a Tarkov patch adds items, rebuild the database: `npm install --no-save sharp` then `node scripts/build-scan-db.mjs` (downloads the item pictures from tarkov.dev into `.scan-cache/`), then bump `V` in `public/scanworker.js` and redeploy.
+- **F7** on any item: a box beside it says keep, sell on flea or sell to which trader, for how much, and which quests or hideout upgrades need it.
+- **F8**: a badge on every item on screen (green flea, yellow trader with price, blue keep, orange "check"), plus a total of what you can sell. F8 again hides them.
+
+It only takes screenshots and reads them itself (never game memory). It loads `overlay-engine.html` from this site in a hidden window, so it uses the same prices, picture reader and rules as the site. Tick **Overlay app** on the Scan tab to copy your level, quests, hideout and inventory to it (over `ws://127.0.0.1:47615`, this computer only). Setup and building the single `.exe`: see `overlay/README.md`.
 
 ## Inventory tab
 - **Delete all** (top right of My items) empties the inventory for the current game mode. It asks first and can be undone from the message that appears.

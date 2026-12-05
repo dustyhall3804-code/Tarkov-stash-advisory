@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { data } from './mock-data.mjs';
-import { DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, fleaFee, priceInfo } from '../public/logic.js';
+import { DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, fleaFee, priceInfo, callDiffers } from '../public/logic.js';
 
 const S = (o = {}) => ({ ...DEFAULT_SETTINGS, ...o });
 const byId = id => data.items.find(i => i.id === id);
@@ -130,6 +130,18 @@ t('Matcher: a dog tag nickname is never a THICC case', () => {
 });
 t('Matcher: the dogtag flag keeps the faction', () => {
   assert.equal(km('Dogtag USEC', '', { dogtag: true }).item.id, '59f32c3b86f77472a31742f0');
+});
+
+t('look-alikes only need a check when the call or the money differs', () => {
+  const noFlea = { enabled: false };
+  const item = (id, trader, price, types = []) => ({ id, types, width: 1, height: 1, sellFor: [{ vendor: { name: trader, normalizedName: trader.toLowerCase() }, priceRUB: price }] });
+  const needs = new Map([['q', [{ kind: 'quest', source: 'Q', count: 1, fir: false }]]]);
+  const set = DEFAULT_SETTINGS;
+  assert.equal(callDiffers([item('a', 'Therapist', 5000), item('b', 'Therapist', 6000)], 1, set, noFlea, needs), false, 'same trader, similar money');
+  assert.equal(callDiffers([item('a', 'Therapist', 5000), item('b', 'Mechanic', 6000)], 1, set, noFlea, needs), true, 'different trader');
+  assert.equal(callDiffers([item('a', 'Therapist', 5000), item('q', 'Therapist', 5000)], 1, set, noFlea, needs), true, 'one is needed for a quest');
+  assert.equal(callDiffers([item('a', 'Therapist', 5000), item('b', 'Therapist', 60000)], 1, set, noFlea, needs), true, 'very different money');
+  assert.equal(callDiffers([item('a', 'Therapist', 5000)], 1, set, noFlea, needs), false);
 });
 
 console.log(`\n${passed} tests passed`);

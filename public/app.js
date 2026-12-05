@@ -1,6 +1,6 @@
 import {
   CATEGORY_FILTERS, DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, priceInfo, slots, isCurrency, totalNeeded,
-  dogtagItems, rowCount, mergeShots, shotTotal, whereKey, pendingForInventory, invAdd, invSet, inventoryDiff, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
+  dogtagItems, rowCount, mergeShots, shotTotal, whereKey, pendingForInventory, invAdd, invSet, inventoryDiff, callDiffers, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
 } from './logic.js';
 import { initMaps } from './maps.js';
 import { boot as bootAccount, changed as syncChanged, initAccount } from './account.js';
@@ -54,6 +54,7 @@ function loadGroupBy() {
 function saveSettings() {
   try { localStorage.setItem('tsa-settings', JSON.stringify(state.settings)); } catch { /* storage blocked */ }
   syncChanged();
+  sendProfile();
 }
 
 function setStatus(text, err = false) {
@@ -412,7 +413,13 @@ let picLoaded = false;
 // The Windows overlay app (tarkov-stash-overlay): press its hotkey in game and the screenshot comes
 // straight to this page (over a connection that stays on this computer), is read at once, and a
 // one-line summary goes back to show on top of the game.
-let overlay = null, overlayChain = Promise.resolve();
+// var, not let: saving settings can run before this line and must see "no overlay yet"
+var overlay = null, overlayChain = Promise.resolve(), profileTimer = null;
+// The overlay app answers keep / sell by itself (F7 / F8), using your level, quests, hideout and inventory from here.
+function sendProfile() {
+  clearTimeout(profileTimer);
+  profileTimer = setTimeout(() => overlay?.send({ type: 'profile', settings: state.settings, inv: state.inv }), 300);
+}
 const overlayNotify = sum => overlay?.send({ type: 'result', ...sum });
 function onOverlayCapture(data) {
   addImages([new File([data], `capture-${new Date().toISOString().replace(/[:.]/g, '-')}.png`, { type: 'image/png' })]);
@@ -424,9 +431,10 @@ function onOverlayCapture(data) {
   }).catch(e => overlayNotify({ text: `Could not read it: ${e.message}`, failed: 1 }));
 }
 function overlayStatus(s, hello) {
-  const key = hello?.hotkey ? ` (${hello.hotkey} takes a screenshot)` : '';
+  const key = hello?.help ? ` (${hello.help})` : hello?.hotkey ? ` (${hello.hotkey} takes a screenshot)` : '';
   $('#overlayState').textContent = { connecting: 'looking for the app…', connected: `connected${key}`, off: 'app not running', refused: 'the app is set up for a different site address', stopped: '' }[s] ?? '';
   $('#overlayLink').classList.toggle('on', s === 'connected');
+  if (s === 'connected') sendProfile();
 }
 function setOverlay(on) {
   setOverlayWanted(on);
@@ -456,7 +464,8 @@ function addPictureTiles(res, shotId) {
     n++;
     const item = resolve(t.canon, t.text);
     const alts = t.alts.map(x => resolve(x.canon, x.text)).filter(x => x && x.id !== item?.id);
-    const unsure = !t.sure || !item;
+    // Only ask when it matters: two look-alikes that get the same keep / sell call are not worth a check.
+    const unsure = !item || (!t.sure && (!alts.length || callDiffers([item, ...alts], t.count || 1, state.settings, state.data.fleaMarket, state.needs)));
     // Prestige BEAR and USEC tags look the same: each one gets its own row (its picture shows the nickname).
     const solo = unsure && t.canon.startsWith('tag:');
     addRow({ solo,
@@ -775,6 +784,7 @@ function loadInventory() {
 function saveInventory() {
   try { localStorage.setItem(invKey(), JSON.stringify(state.inv)); } catch { /* storage blocked */ }
   syncChanged();
+  sendProfile();
 }
 const stamp = id => { if (state.inv[id]) state.inv[id].t = Date.now(); };
 const snapshot = () => ({ inv: JSON.parse(JSON.stringify(state.inv)), stationLevels: { ...state.settings.stationLevels }, completedTasks: [...state.settings.completedTasks] });

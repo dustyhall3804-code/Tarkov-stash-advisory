@@ -33,10 +33,20 @@ export async function readPicture(file) {
   const g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(bmp, 0, 0);
   const img = g.getImageData(0, 0, c.width, c.height);
+  return { ...(await scan(img.data.buffer, img.width, img.height)), bitmap: bmp };
+}
+
+// Raw pixels (RGBA, or BGRA straight from a Windows screen capture) -> { grid, tiles }
+export function readPixels(buffer, width, height, { bgra = false } = {}) {
+  refreshLearned();
+  return scan(buffer, width, height, bgra);
+}
+
+async function scan(buffer, width, height, bgra = false) {
   const id = ++seq;
   const out = await new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject });
-    getWorker().postMessage({ id, width: img.width, height: img.height, buffer: img.data.buffer, learned, learnedVersion }, [img.data.buffer]);
+    getWorker().postMessage({ id, width, height, buffer, learned, learnedVersion, bgra }, [buffer]);
   });
   if (out.learn && Object.keys(out.learn).length) {
     learned = mergeGlyphs(learned, out.learn);
@@ -44,7 +54,7 @@ export async function readPicture(file) {
     try { savedText = JSON.stringify(learned); localStorage.setItem(LEARN_KEY, savedText); } catch { /* storage full or blocked */ }
     onLearn?.();
   }
-  return { ...out, bitmap: bmp };
+  return out;
 }
 
 // A small picture of one tile, for the results list.

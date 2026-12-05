@@ -15,7 +15,7 @@ async function init() {
 }
 
 self.onmessage = async e => {
-  const { id, width, height, buffer, learned, learnedVersion } = e.data;
+  const { id, width, height, buffer, learned, learnedVersion, bgra } = e.data;
   try {
     ready ||= init().catch(err => { ready = null; throw err; });
     const base = await ready;
@@ -23,7 +23,10 @@ self.onmessage = async e => {
     // letters learned in this browser: rebuild the options only when they changed
     if (!base.opts || base.learnedVersion !== learnedVersion) { base.opts = optionsFromMeta(meta, base.glyphs, learned || {}); base.learnedVersion = learnedVersion; }
     const opts = base.opts;
-    const res = scanImage({ data: new Uint8ClampedArray(buffer), width, height, channels: 4 }, db, opts);
+    const data = new Uint8ClampedArray(buffer);
+    // Windows screen captures come as blue-green-red: swap to red-green-blue
+    if (bgra) for (let i = 0; i < data.length; i += 4) { const b = data[i]; data[i] = data[i + 2]; data[i + 2] = b; }
+    const res = scanImage({ data, width, height, channels: 4 }, db, opts);
     const tiles = res.tiles.map(t => ({
       c: t.c, r: t.r, w: t.w, h: t.h, id: t.id, canon: opts.canon.get(t.id) ?? t.id, text: meta.names[t.id] || '',
       score: t.score, art: t.art, label: t.label, sure: t.sure, cut: t.cut, count: t.count, countText: t.countText, fir: !!t.fir, level: t.level ?? null,

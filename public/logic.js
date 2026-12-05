@@ -189,6 +189,19 @@ export function decide(item, count, settings, flea, needs, { fir = null } = {}) 
   return { verdict, label, keep: 0, sell: count, value: count * p.best, price: p, needs: [], reasons };
 }
 
+// When the picture reader can't tell two or more items apart: does it matter? Not when every one of
+// them gets the same call (keep / sell on flea / sell to the same trader) for about the same money.
+export function callDiffers(items, count, settings, flea, needs) {
+  const list = items.filter(Boolean);
+  if (list.length < 2) return false;
+  const vs = list.map(i => decide(i, count, settings, flea, needs));
+  const key = v => (v.verdict === 'SELL_TRADER' ? `T:${v.price.trader?.name || ''}` : v.verdict === 'KEEP_SOME' ? 'KEEP' : v.verdict);
+  if (new Set(vs.map(key)).size > 1) return true;
+  const best = vs.map(v => v.price.best || 0);
+  const hi = Math.max(...best), lo = Math.min(...best);
+  return hi - lo > 10000 && hi > lo * 1.5;
+}
+
 // ---------- Matching screenshot labels to real items ----------
 
 export function norm(s) {

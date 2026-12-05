@@ -4,7 +4,7 @@
 
 const DIRTY = 'tsa-sync-dirty'; // this device has changes the account has not got yet
 const BACKUP = 'tsa-backup-before-signin';
-const synced = k => k === 'tsa-settings' || k === 'tsa-groupby' || k === 'tsa-overlap' || k.startsWith('tsa-inventory-');
+const synced = k => k === 'tsa-settings' || k === 'tsa-groupby' || k === 'tsa-overlap' || k === 'tsa-glyphs' || k.startsWith('tsa-inventory-');
 
 const acct = { enabled: false, clientId: null, user: null, status: '' };
 const $ = s => document.querySelector(s);

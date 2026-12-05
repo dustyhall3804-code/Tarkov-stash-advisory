@@ -298,6 +298,20 @@ export function invAdd(inv, id, count, firCount = 0) {
   return inv;
 }
 
+// What "replace my inventory" would change. next: the inventory the scanned rows make;
+// changes: every item whose count or FIR count differs, biggest change first.
+export function inventoryDiff(inv, rows) {
+  const next = {};
+  for (const r of rows) if (r.item && r.count > 0) invAdd(next, r.item.id, r.count, r.fir ? r.count : 0);
+  const changes = [];
+  for (const id of new Set([...Object.keys(inv), ...Object.keys(next)])) {
+    const a = inv[id] || { n: 0, fir: 0 }, b = next[id] || { n: 0, fir: 0 };
+    if (a.n !== b.n || (a.fir || 0) !== b.fir) changes.push({ id, before: a.n, after: b.n, firBefore: a.fir || 0, firAfter: b.fir });
+  }
+  changes.sort((x, y) => Math.abs(y.after - y.before) - Math.abs(x.after - x.before) || y.after - x.after);
+  return { next, changes };
+}
+
 export function invSet(inv, id, n, fir) {
   n = Math.max(0, Math.floor(Number(n) || 0));
   if (n === 0) { delete inv[id]; return inv; }

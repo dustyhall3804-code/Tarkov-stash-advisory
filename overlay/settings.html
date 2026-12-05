@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Tarkov Stash Overlay</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<h1>Tarkov Stash Overlay</h1>
+<p class="sub">Press the hotkey in your stash: the screenshot goes to your Stash Advisor page and the result pops up over the game.</p>
+<form id="form">
+  <label>Your Stash Advisor site address
+    <input id="siteUrl" placeholder="https://your-site.netlify.app" required spellcheck="false">
+  </label>
+  <label>Screenshot hotkey
+    <input id="hotkey" placeholder="F8" spellcheck="false">
+    <small>Click the box and press a key (F1 to F12, or with Ctrl / Alt / Shift).</small>
+  </label>
+  <label class="check"><input type="checkbox" id="keepCopies"> Also save each screenshot in <span id="copiesDir"></span></label>
+  <label class="check"><input type="checkbox" id="startWithWindows"> Start with Windows</label>
+  <p id="msg" class="msg" hidden></p>
+  <div class="row"><button type="submit" class="primary">Save</button><button type="button" id="openSite">Open the site</button></div>
+</form>
+<details>
+  <summary>How to use it</summary>
+  <ol>
+    <li>Set Tarkov to <b>Borderless</b> (Settings &gt; Graphics &gt; Screen mode). Full screen screenshots come out black.</li>
+    <li>Open your Stash Advisor site in your browser, go to the Scan tab and tick <b>Overlay app</b>. Your browser may ask once to let the page reach apps on this device: allow it.</li>
+    <li>In game, open your stash (or Item Search) and press the hotkey. Scroll and press again for the next part.</li>
+    <li>Back in the browser, check the "Check" rows and add the items to your inventory.</li>
+  </ol>
+  <p>This app only takes screenshots. It never reads or changes the game's memory or files, and the screenshots only go to your page on this computer (port <span id="port"></span>).</p>
+</details>
+<script src="settings.js"></script>
+</body>
+</html>

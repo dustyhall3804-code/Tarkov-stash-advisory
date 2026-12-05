@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { textScore, GW, GH, loadDb, optionsFromMeta, resample, readText } from '../public/iconmatch.js';
+import { textScore, GW, GH, loadDb, optionsFromMeta, resample, readText, mergeGlyphs, learnedFrom, LEARN_CAP } from '../public/iconmatch.js';
 import { markSeen } from '../public/picreader.js';
 
 let passed = 0;
@@ -61,6 +61,27 @@ t('the shipped picture database loads and covers the items', () => {
 t('resample averages areas', () => {
   const src = Float32Array.from([0, 0, 100, 100]);
   assert.deepEqual(Array.from(resample(src, 4, 1, 1, 0, 0, 4, 1, 2, 1)), [0, 100]);
+});
+
+t('learned letters: averaged per letter, new letters added, capped', () => {
+  const on = Array(GW * GH).fill(1), off = Array(GW * GH).fill(0);
+  const add = learnedFrom([{ learn: [{ ch: 'g', w: 0.08, map: on }, { ch: 'g', w: 0.1, map: off }] }, { learn: [{ ch: 'y', w: 0.07, map: on }] }, {}]);
+  assert.deepEqual(Object.keys(add).sort(), ['g', 'y']);
+  assert.equal(add.g.n, 2);
+  assert.equal(add.g.map[0], 128);
+  assert.equal(add.g.w, 0.09);
+  const base = { a: { n: 3, w: 0.08, map: Array(GW * GH).fill(0) }, FIR: { n: 1, w: 0.2, map: [1] } };
+  const out = mergeGlyphs(base, { ...add, a: { n: 1, w: 0.08, map: Array(GW * GH).fill(200) }, FIR: { n: 9, w: 1, map: off }, bad: { n: 1, w: 1, map: [1, 2] } });
+  assert.equal(out.a.n, 4);
+  assert.equal(out.a.map[5], 50, 'weighted by how many examples each side has');
+  assert.equal(out.FIR, base.FIR, 'the FIR mark is never changed');
+  assert.ok(out.g && out.y && !out.bad);
+  assert.equal(base.a.map[5], 0, 'the built-in letters are not changed in place');
+  let big = {};
+  for (let i = 0; i < 30; i++) big = mergeGlyphs(big, { z: { n: 50, w: 0.05, map: on } });
+  assert.equal(big.z.n, LEARN_CAP);
+  const opts = optionsFromMeta({ names: {}, guns: [], labelOnly: [], noLabel: [], canon: {} }, base, out);
+  assert.ok(opts.glyphs.g && Math.abs(opts.glyphs.g.map[0] - 128 / 255) < 1e-6, 'learned letters reach the reader');
 });
 
 console.log(`\niconmatch: ${passed} checks passed`);

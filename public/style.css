@@ -96,6 +96,11 @@ kbd { font: 12px var(--mono); border: 1px solid var(--line); border-radius: 3px;
   border: 0; background: #000a; color: var(--text); cursor: pointer; font-size: 16px; line-height: 1;
 }
 .toinv { margin: -4px 0 14px; }
+.replacediff { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 10px 14px; margin: -6px 0 14px; }
+.replacediff ul { margin: 0 0 6px; padding-left: 1.2rem; columns: 2 18rem; font-size: 13px; }
+.replacediff .plus { color: var(--flea); }
+.replacediff .minus { color: var(--bad); }
+.replacediff .muted { color: var(--muted); }
 .manual { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; }
 .manual #manualItem { width: 240px; }
 .manual #manualCount { width: 70px; }
@@ -362,6 +367,8 @@ details.group[open] > summary { margin-bottom: 6px; }
 
 /* picture reader */
 .reader select { margin-left: .4rem; }
+.learned { font-size: .8rem; color: var(--muted); }
+.overlaylink.on .learned { color: var(--flea); }
 .res .icos { display: flex; flex-direction: column; gap: 4px; align-items: center; }
 .res .ico.crop { border: 1px solid var(--line, #333); background: #111; object-fit: contain; }
 .res.unsure { border-color: var(--amber, #e0a030); }

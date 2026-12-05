@@ -191,9 +191,10 @@ export function labelSimilarity(a, b) {
 }
 export const LABEL_WEIGHT = 0.4;
 const TOP_N = 40;     // labels are always checked for this many best picture matches
-const MIN_ART = 0.2;
-const GUN_ART = 0.85;
-const NO_LABEL = 0.6;  // label score given to items whose label can't be checked // a gun matched by its label counts this much of the best gun-picture likeness  // ...and for every other match at least this close
+const MIN_ART = 0.2;  // ...and for every other match at least this close
+const GUN_ART = 0.85; // a gun matched by its label counts this much of the best gun-picture likeness
+const NO_LABEL = 0.6; // label score given to items whose label can't be checked
+const LEARN_ART = 0.95; // picture match needed before a label's letters are learned from
 export function similarity(tile, ref, tileLabel, refLabel) {
   const art = artSimilarity(tile, ref);
   if (!tileLabel || !refLabel) return art;
@@ -636,15 +637,25 @@ export function scanImage(img, db, opts = {}) {
     }
     // part of an item cut off by the screenshot's edge is only trusted on a strong match
     best.sure = !best.alts.length && (best.cut ? best.score >= 0.85 : best.score >= 0.75 || (best.label >= 0.8 && best.art >= 0.4));
+    // Self-learning: when the picture alone is a near-certain match, the label must spell that item's
+    // name, so its letters are handed back as new examples (most useful for letters not seen before).
+    const text = names?.get(best.id), rd = reads.get(best.w);
+    if (glyphs && rd && text && best.sure && !best.cut && best.art >= LEARN_ART && !noLabel?.has(best.id) && !gunIds?.has(best.id)) {
+      const chars = [...text.replace(/\s+/g, '')];
+      if (chars.length === rd.glyphs.length) best.learn = chars.map((ch, k) => ({ ch, w: rd.glyphs[k].w, map: rd.glyphs[k].map }));
+    }
     tiles.push(best);
   }
   return { grid, tiles, labeled, empty };
 }
 
 // ---------- loading what the website ships (scan/meta.json, scan/glyphs.json) ----------
-export function optionsFromMeta(meta, glyphsRaw) {
+// learned: letters this browser picked up from its own scans ({ char: { n, w, map 0..255 } }),
+// averaged in with the shipped examples.
+export function optionsFromMeta(meta, glyphsRaw, learned = {}) {
+  const raw = mergeGlyphs(glyphsRaw || {}, learned);
   const glyphs = {};
-  for (const [k, v] of Object.entries(glyphsRaw || {})) glyphs[k] = { w: v.w, map: Float32Array.from(v.map, x => (k === 'FIR' ? x : x / 255)) };
+  for (const [k, v] of Object.entries(raw)) glyphs[k] = { w: v.w, map: Float32Array.from(v.map, x => (k === 'FIR' ? x : x / 255)) };
   return {
     glyphs,
     names: new Map(Object.entries(meta.names || {})),
@@ -653,4 +664,31 @@ export function optionsFromMeta(meta, glyphsRaw) {
     noLabel: new Set(meta.noLabel || []),
     canon: new Map(Object.entries(meta.canon || {})),
   };
+}
+
+// Adds new examples to a letter set: a running average, kept within a few hundred examples so that
+// the letters keep adapting a little. Both sides: { char: { n, w, map (0..255) } }.
+export const LEARN_CAP = 200;
+export function mergeGlyphs(base, add) {
+  const out = { ...base };
+  for (const [ch, g] of Object.entries(add || {})) {
+    if (ch === 'FIR' || !g?.map || g.map.length !== GW * GH || !(g.n > 0)) continue;
+    const b = out[ch];
+    if (!b) { out[ch] = { n: Math.min(g.n, LEARN_CAP), w: g.w, map: g.map.slice() }; continue; }
+    const nb = b.n || 1, na = g.n, tot = nb + na;
+    out[ch] = { n: Math.min(tot, LEARN_CAP), w: (b.w * nb + g.w * na) / tot, map: b.map.map((v, i) => Math.round((v * nb + g.map[i] * na) / tot)) };
+  }
+  return out;
+}
+// New examples from one scan's tiles -> the same shape, ready to merge and save.
+export function learnedFrom(tiles) {
+  const acc = {};
+  for (const t of tiles) for (const l of t.learn || []) {
+    const a = acc[l.ch] ||= { n: 0, w: 0, map: new Float32Array(GW * GH) };
+    a.n++; a.w += l.w;
+    for (let i = 0; i < a.map.length; i++) a.map[i] += l.map[i];
+  }
+  const out = {};
+  for (const [ch, a] of Object.entries(acc)) out[ch] = { n: a.n, w: +(a.w / a.n).toFixed(4), map: Array.from(a.map, v => Math.round(v / a.n * 255)) };
+  return out;
 }

@@ -1,7 +1,20 @@
 // The free picture reader: finds the stash grid in a screenshot and matches every tile against
 // pictures of all items (like RatScanner, but the whole screen at once). Runs in a web worker.
 
+import { mergeGlyphs } from './iconmatch.js';
+
 let worker = null, seq = 0;
+// Letters learned from this browser's own scans. Saved under tsa-glyphs (also synced to a signed-in account).
+const LEARN_KEY = 'tsa-glyphs';
+let savedText = null;
+function loadLearned() { try { savedText = localStorage.getItem(LEARN_KEY); return JSON.parse(savedText || '{}') || {}; } catch { return {}; } }
+let learned = loadLearned(), learnedVersion = 0;
+// Signing in can replace the saved letters with the account's copy: reload them if they changed.
+function refreshLearned() { let now = null; try { now = localStorage.getItem(LEARN_KEY); } catch { return; } if (now !== savedText) { learned = loadLearned(); learnedVersion++; } }
+export function learnedCount() { refreshLearned(); return Object.values(learned).reduce((n, g) => n + (g.n || 0), 0); }
+export function forgetLearned() { learned = {}; learnedVersion++; savedText = null; try { localStorage.removeItem(LEARN_KEY); } catch { /* storage blocked */ } }
+let onLearn = null;
+export function setLearnListener(fn) { onLearn = fn; }
 const waiting = new Map();
 function getWorker() {
   if (worker) return worker;
@@ -13,6 +26,7 @@ function getWorker() {
 
 // file -> { grid, tiles, bitmap }; tiles: { c, r, w, h, id, canon, text, sure, cut, count, fir, level, alts }
 export async function readPicture(file) {
+  refreshLearned();
   const bmp = await createImageBitmap(file);
   const c = document.createElement('canvas');
   c.width = bmp.width; c.height = bmp.height;
@@ -22,8 +36,14 @@ export async function readPicture(file) {
   const id = ++seq;
   const out = await new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject });
-    getWorker().postMessage({ id, width: img.width, height: img.height, buffer: img.data.buffer }, [img.data.buffer]);
+    getWorker().postMessage({ id, width: img.width, height: img.height, buffer: img.data.buffer, learned, learnedVersion }, [img.data.buffer]);
   });
+  if (out.learn && Object.keys(out.learn).length) {
+    learned = mergeGlyphs(learned, out.learn);
+    learnedVersion++;
+    try { savedText = JSON.stringify(learned); localStorage.setItem(LEARN_KEY, savedText); } catch { /* storage full or blocked */ }
+    onLearn?.();
+  }
   return { ...out, bitmap: bmp };
 }
 

@@ -1,0 +1,27 @@
+{
+  "name": "tarkov-stash-overlay",
+  "productName": "Tarkov Stash Overlay",
+  "version": "1.0.0",
+  "description": "Hotkey screenshots for Tarkov Stash Advisor: press a key in your stash and the page reads it.",
+  "main": "main.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.tarkovstashadvisor.overlay",
+    "productName": "Tarkov Stash Overlay",
+    "files": ["main.js", "*.html", "*.css", "toast.js", "settings.js", "*-preload.js", "assets/**"],
+    "win": { "target": "portable", "icon": "assets/icon.png" },
+    "portable": { "artifactName": "TarkovStashOverlay-${version}.exe" }
+  }
+}

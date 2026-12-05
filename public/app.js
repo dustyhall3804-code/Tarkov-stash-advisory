@@ -1,10 +1,11 @@
 import {
   CATEGORY_FILTERS, DEFAULT_SETTINGS, buildNeeds, buildMatcher, decide, priceInfo, slots, isCurrency, totalNeeded,
-  dogtagItems, rowCount, mergeShots, shotTotal, whereKey, pendingForInventory, invAdd, invSet, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
+  dogtagItems, rowCount, mergeShots, shotTotal, whereKey, pendingForInventory, invAdd, invSet, inventoryDiff, hideoutPlan, questPlan, useForHideout, useForQuest, GROUPINGS, groupQuests,
 } from './logic.js';
 import { initMaps } from './maps.js';
 import { boot as bootAccount, changed as syncChanged, initAccount } from './account.js';
-import { readPicture, tileCrop, markSeen } from './picreader.js';
+import { linkOverlay, overlayWanted, setOverlayWanted } from './overlaylink.js';
+import { readPicture, tileCrop, markSeen, learnedCount, forgetLearned, setLearnListener } from './picreader.js';
 
 // Signed in with Google? Bring this browser up to date with the account before reading storage.
 await bootAccount();
@@ -134,6 +135,8 @@ async function loadData(force = false) {
     renderAll();
     updateAnalyze();
     if (pendingImages().length && $('#scanMsg').dataset.waiting) showMsg('');
+    // Overlay captures taken before prices loaded are read now.
+    if (overlay && pendingImages().length && !scanning) analyzeAll().then(sum => sum && overlayNotify(sum));
   } catch (e) {
     setStatus(`Could not load prices: ${esc(e.message)} <button class="linkbtn" id="retry">Retry</button>`, true);
     $('#retry')?.addEventListener('click', () => loadData(true));
@@ -210,7 +213,23 @@ $('#reader').addEventListener('change', e => {
   try { localStorage.setItem('tsa-reader', reader); } catch { /* storage blocked */ }
   for (const im of state.images) if (im.failed) im.failed = false;
   renderShots();
+  renderLearned();
 });
+
+// The picture reader learns the game's letters from items it is sure of (saved in this browser).
+function renderLearned() {
+  const n = learnedCount(), el = $('#learned');
+  el.hidden = reader !== 'picture' || !n;
+  el.innerHTML = n ? `Learned ${n} letter examples from your screenshots · <button class="linkbtn" id="forgetLearned" title="Go back to the built-in letters">forget</button>` : '';
+}
+$('#learned').addEventListener('click', e => {
+  if (e.target.id !== 'forgetLearned' || !confirm('Forget the letters learned from your screenshots? The reader goes back to its built-in letters.')) return;
+  forgetLearned();
+  renderLearned();
+  syncChanged();
+});
+setLearnListener(() => { renderLearned(); syncChanged(); });
+renderLearned();
 
 const MAX_SHOTS = 30; // more than 20 in a minute hits the scan limit; the page waits and carries on
 const pendingImages = () => state.images.filter(i => !i.done);
@@ -338,9 +357,12 @@ async function postScanPaced(image, label) {
   }
 }
 
-$('#analyze').addEventListener('click', async () => {
+$('#analyze').addEventListener('click', () => analyzeAll());
+
+// Reads every waiting screenshot. Returns a short summary (the overlay app shows it as a toast).
+async function analyzeAll() {
   const todo = pendingImages();
-  if (!todo.length || !state.data || scanning) return;
+  if (!todo.length || !state.data || scanning) return null;
   scanning = true;
   updateAnalyze();
   let found = 0;
@@ -381,9 +403,39 @@ $('#analyze').addEventListener('click', async () => {
   else if (found || !failed.length) parts.push(`Found ${found} item labels.${unmatched ? ` ${unmatched} could not be matched: fix them below or remove them.` : ''} Check the counts; the AI can misread stacks.`);
   if (failed.length) parts.push(`Could not read ${failed.length} screenshot${failed.length > 1 ? 's' : ''} (press Analyze to retry): ${esc(failed.join(' · '))}`);
   showMsg(parts.join('<br>'), failed.length > 0);
-});
+  const text = new DOMParser().parseFromString(parts.join(' '), 'text/html').body.textContent;
+  return { found, toCheck, unmatched, failed: failed.length, text };
+}
 
 let picLoaded = false;
+
+// The Windows overlay app (tarkov-stash-overlay): press its hotkey in game and the screenshot comes
+// straight to this page (over a connection that stays on this computer), is read at once, and a
+// one-line summary goes back to show on top of the game.
+let overlay = null, overlayChain = Promise.resolve();
+const overlayNotify = sum => overlay?.send({ type: 'result', ...sum });
+function onOverlayCapture(data) {
+  addImages([new File([data], `capture-${new Date().toISOString().replace(/[:.]/g, '-')}.png`, { type: 'image/png' })]);
+  if (!state.data) { overlayNotify({ text: 'Screenshot kept. Prices are still loading: it is read as soon as they are in.', failed: 0 }); return; }
+  overlayChain = overlayChain.then(async () => {
+    while (scanning) await new Promise(r => setTimeout(r, 300));
+    const sum = await analyzeAll();
+    if (sum) overlayNotify(sum);
+  }).catch(e => overlayNotify({ text: `Could not read it: ${e.message}`, failed: 1 }));
+}
+function overlayStatus(s, hello) {
+  const key = hello?.hotkey ? ` (${hello.hotkey} takes a screenshot)` : '';
+  $('#overlayState').textContent = { connecting: 'looking for the app…', connected: `connected${key}`, off: 'app not running', refused: 'the app is set up for a different site address', stopped: '' }[s] ?? '';
+  $('#overlayLink').classList.toggle('on', s === 'connected');
+}
+function setOverlay(on) {
+  setOverlayWanted(on);
+  $('#overlayOn').checked = on;
+  overlay?.stop();
+  overlay = on ? linkOverlay({ onCapture: onOverlayCapture, onStatus: overlayStatus }) : null;
+}
+$('#overlayOn').addEventListener('change', e => setOverlay(e.target.checked));
+if (overlayWanted()) setOverlay(true);
 
 // Picture reader results -> rows. Each tile is one item (or one stack). Tiles already seen in an
 // earlier, overlapping screenshot are skipped.
@@ -483,6 +535,7 @@ $('#manualForm').addEventListener('submit', e => {
 const ORDER = { KEEP: 0, KEEP_SOME: 1, SELL_FLEA: 2, SELL_TRADER: 3, NO_VALUE: 4 };
 
 function renderScan() {
+  $('#replaceDiff').hidden = true; // the scan changed: the replace preview is out of date
   const box = $('#results');
   const sum = $('#summary');
   $('#toInv').hidden = !state.scanRows.some(r => r.item) || !state.data;
@@ -735,12 +788,12 @@ function changed() {
 function addRowsToInventory(replace) {
   const rows = state.scanRows.filter(r => r.item);
   if (!rows.length) return;
-  if (replace && Object.keys(state.inv).length && !window.confirm('Replace everything in your inventory with these scanned items?')) return;
   // Only add what changed since the last time, so nothing is counted twice.
   const todo = replace ? rows : rows.filter(r => pendingForInventory(r) !== 0);
   if (!todo.length) { toast('These items are already in your inventory.'); return; }
   state.undo = { text: replace ? 'Inventory replaced.' : `Added ${todo.length} item${todo.length > 1 ? 's' : ''} to your inventory.`, before: snapshot(), rows: rows.map(r => [r, r.added]) };
   if (replace) state.inv = {};
+  $('#replaceDiff').hidden = true;
   for (const r of todo) {
     const n = replace ? r.count : pendingForInventory(r);
     invAdd(state.inv, r.item.id, n, r.fir ? n : 0);
@@ -753,7 +806,33 @@ function addRowsToInventory(replace) {
   $('#goInv')?.addEventListener('click', () => document.querySelector('[data-tab=inventory]').click());
 }
 $('#invAddScan').addEventListener('click', () => addRowsToInventory(false));
-$('#invReplaceScan').addEventListener('click', () => addRowsToInventory(true));
+// Replace: first show what it would change (new items, different counts, items that would go).
+$('#invReplaceScan').addEventListener('click', () => {
+  const rows = state.scanRows.filter(r => r.item);
+  if (!rows.length) return;
+  if (!Object.keys(state.inv).length) { addRowsToInventory(true); return; }
+  const { changes } = inventoryDiff(state.inv, rows);
+  const box = $('#replaceDiff');
+  if (!changes.length) { box.hidden = true; toast('Your inventory already matches these items.'); return; }
+  const name = id => esc(state.byId.get(id)?.name || id);
+  const fir = c => c.firBefore !== c.firAfter ? ` <span class="muted">(FIR ${c.firBefore} → ${c.firAfter})</span>` : '';
+  const groups = [
+    ['New', changes.filter(c => !c.before), c => `${name(c.id)} <b class="plus">+${c.after}</b>${fir(c)}`],
+    ['More', changes.filter(c => c.before && c.after > c.before), c => `${name(c.id)} ${c.before} → ${c.after} <b class="plus">+${c.after - c.before}</b>${fir(c)}`],
+    ['Fewer', changes.filter(c => c.after && c.after < c.before), c => `${name(c.id)} ${c.before} → ${c.after} <b class="minus">−${c.before - c.after}</b>${fir(c)}`],
+    ['Same count, different FIR', changes.filter(c => c.after === c.before), c => `${name(c.id)} ×${c.after}${fir(c)}`],
+    ['Not in these screenshots (removed)', changes.filter(c => !c.after), c => `${name(c.id)} <b class="minus">−${c.before}</b>`],
+  ].filter(g => g[1].length);
+  box.innerHTML = `<p><b>Replacing changes ${changes.length} item${changes.length > 1 ? 's' : ''}.</b> Check nothing you still own is in the last list (items in containers or on your gear only count if they were in the screenshots).</p>`
+    + groups.map(([title, list, line]) => `<details class="group"${list.length <= 12 ? ' open' : ''}><summary>${esc(title)} (${list.length})</summary><ul>${list.map(c => `<li>${line(c)}</li>`).join('')}</ul></details>`).join('')
+    + `<div class="row gap"><button class="btn primary" id="replaceGo">Replace my inventory</button><button class="btn ghost" id="replaceCancel">Cancel</button></div>`;
+  box.hidden = false;
+  box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+});
+$('#replaceDiff').addEventListener('click', e => {
+  if (e.target.id === 'replaceGo') addRowsToInventory(true);
+  else if (e.target.id === 'replaceCancel') $('#replaceDiff').hidden = true;
+});
 
 $('#invForm').addEventListener('submit', e => {
   e.preventDefault();

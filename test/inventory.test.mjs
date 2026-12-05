@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { data as base } from './mock-data.mjs';
-import { DEFAULT_SETTINGS, rowCount, mergeShots, shotTotal, whereKey, pendingForInventory, groupQuests, progressGroup, invAdd, invSet, invTake, haveFor, hideoutPlan, questPlan, useForHideout, useForQuest } from '../public/logic.js';
+import { DEFAULT_SETTINGS, rowCount, mergeShots, shotTotal, whereKey, pendingForInventory, groupQuests, progressGroup, invAdd, invSet, inventoryDiff, invTake, haveFor, hideoutPlan, questPlan, useForHideout, useForQuest } from '../public/logic.js';
 
 const S = (o = {}) => ({ ...DEFAULT_SETTINGS, stationLevels: {}, completedTasks: [], ...o });
 // Add a second station so station-level requirements can be checked.
@@ -161,6 +161,17 @@ t('scan rows: adding to the inventory twice only adds the difference', () => {
   assert.equal(pendingForInventory(row), 2);
   row.count = 1;
   assert.equal(pendingForInventory(row), -2, 'lowering the count takes items back out');
+});
+
+t('replace preview lists new, changed and removed items', () => {
+  const inv = { a: { n: 5, fir: 0, t: 1 }, b: { n: 2, fir: 2 }, c: { n: 1, fir: 0 }, d: { n: 3, fir: 0 } };
+  const rows = [{ item: { id: 'a' }, count: 5, fir: false }, { item: { id: 'b' }, count: 4, fir: true }, { item: { id: 'e' }, count: 10, fir: true },
+    { item: { id: 'd' }, count: 2, fir: true }, { item: { id: 'd' }, count: 1, fir: false }, { item: null, count: 3 }];
+  const { next, changes } = inventoryDiff(inv, rows);
+  assert.deepEqual(next, { a: { n: 5, fir: 0 }, b: { n: 4, fir: 4 }, e: { n: 10, fir: 10 }, d: { n: 3, fir: 2 } });
+  assert.deepEqual(changes.map(c => c.id), ['e', 'b', 'c', 'd'], 'a is unchanged; biggest change first');
+  assert.deepEqual(changes.find(c => c.id === 'c'), { id: 'c', before: 1, after: 0, firBefore: 0, firAfter: 0 });
+  assert.deepEqual(changes.find(c => c.id === 'd'), { id: 'd', before: 3, after: 3, firBefore: 0, firAfter: 2 });
 });
 
 console.log(`\ninventory: ${passed} tests passed`);

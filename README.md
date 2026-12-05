@@ -32,6 +32,12 @@ pictures of all ~5,500 items and reads the name label letter by letter.
 - Overlapping screenshots of a scrolled stash are spotted (same block of items in the same layout) and counted once; search pages are added together.
 - Gear screens and container windows need the AI reader (pick it under **Reader**).
 - Everything runs in the browser in a worker: about 1 s per screenshot. The first time, the page downloads the picture database (`public/scan/`, about 6 MB), then the browser caches it.
+- **It learns your screen.** When the picture of an item is a near-certain match, the letters of its label are kept as new examples (in the browser, and in the Google account if signed in). This teaches it letters it has not seen before and the look of your resolution. The note beside **Reader** shows how many it has learned, with a **forget** link to go back to the built-in letters.
+- **Replace my inventory with these** first lists what would change (new items, more, fewer, FIR changes, and items that would be removed), then asks you to confirm.
+
+## Overlay app (Windows, free)
+
+`overlay/` holds a small tray app: press **F8** in your stash and the screenshot goes straight to this page (open in your normal browser), is read, and the result pops up over the game. It only takes screenshots (never reads game memory), and the screenshot only travels on your own computer (`ws://127.0.0.1:47615`), to the site address you set. Tick **Overlay app** on the Scan tab to connect. Setup and building a single `.exe`: see `overlay/README.md`.
 
 After a Tarkov patch adds items, rebuild the database: `npm install --no-save sharp` then `node scripts/build-scan-db.mjs` (downloads the item pictures from tarkov.dev into `.scan-cache/`), then bump `V` in `public/scanworker.js` and redeploy.
 
@@ -89,4 +95,4 @@ How it works: Google's button gives the page a signed ID token; `/api/account/lo
 
 ## Tests
 
-`npm test` runs the decision logic tests, the inventory tests, the scan function tests (with a fake Gemini), the data function tests (with a small fake tarkov.dev dataset), the sign-in tests and the picture reader tests. No key or network needed.
+`npm test` runs the decision logic tests (plus the replace preview), the inventory tests, the scan function tests (with a fake Gemini), the data function tests (with a small fake tarkov.dev dataset), the sign-in tests and the picture reader tests. No key or network needed.

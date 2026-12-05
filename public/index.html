@@ -58,6 +58,8 @@
             <option value="picture">Picture match (free, in your browser)</option>
             <option value="ai">AI reader (Gemini)</option>
           </select></label>
+        <span class="learned" id="learned" hidden></span>
+        <label class="check overlaylink" id="overlayLink" title="For the free Windows overlay app (tarkov-stash-overlay): press its hotkey in game and the screenshot is read here straight away. Your browser may ask once to let this page reach apps on this device."><input type="checkbox" id="overlayOn"> Overlay app <span class="learned" id="overlayState"></span></label>
         <label class="check overlap" id="overlapBox" hidden title="On: a window that shows up in two screenshots is counted once. Turn off only if every screenshot shows different items."><input type="checkbox" id="overlap"> Same window or stash panel in several screenshots: count it once</label>
         <form class="manual" id="manualForm" autocomplete="off">
           <input list="itemNames" id="manualItem" placeholder="Add an item by name…" aria-label="Add item manually">
@@ -70,8 +72,9 @@
       <div class="row gap toinv" id="toInv" hidden>
         <button class="btn primary" id="invAddScan">Add these to my inventory</button>
         <button class="btn" id="invReplaceScan">Replace my inventory with these</button>
-        <span class="hint">Use "replace" after scanning your whole stash.</span>
+        <span class="hint">Use "replace" after scanning your whole stash. You see what changes first.</span>
       </div>
+      <div id="replaceDiff" class="replacediff" hidden></div>
       <div id="results" class="results"></div>
     </section>
 
